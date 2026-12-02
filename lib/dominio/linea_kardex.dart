@@ -1,3 +1,9 @@
+/// El día de una fecha como número: 2 de diciembre de 2026 es 20261202.
+/// Comparar estos números da el mismo orden que comparar los días, sin
+/// armar una fecha nueva en cada comparación: en Windows, cada fecha local
+/// consulta la zona horaria, y ordenar 10,000 líneas así tardaba segundos.
+int claveDia(DateTime f) => f.year * 10000 + f.month * 100 + f.day;
+
 /// Contrato de entrada del motor. P2 puede reexportarlo desde almacen.dart.
 enum OperacionAlmacen {
   venta('01'),

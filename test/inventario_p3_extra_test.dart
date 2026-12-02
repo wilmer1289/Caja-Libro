@@ -53,20 +53,23 @@ void main() {
       expect(estado.lineasAlmacen.single.registradoPor, 'Ana');
     });
 
-    test('desactivar un producto no lo borra, solo deja de ofrecerse', () async {
-      final estado = EstadoCaja(RepositorioDemo())..usuario = 'Ana';
-      final p = await estado.guardarProducto(nombre: 'Tela', codigo: 'P001');
+    test(
+      'desactivar un producto no lo borra, solo deja de ofrecerse',
+      () async {
+        final estado = EstadoCaja(RepositorioDemo())..usuario = 'Ana';
+        final p = await estado.guardarProducto(nombre: 'Tela', codigo: 'P001');
 
-      await estado.guardarProducto(
-        id: p.id,
-        nombre: p.nombre,
-        codigo: p.codigo,
-        activo: false,
-      );
+        await estado.guardarProducto(
+          id: p.id,
+          nombre: p.nombre,
+          codigo: p.codigo,
+          activo: false,
+        );
 
-      expect(estado.productos.map((m) => m.id), contains(p.id));
-      expect(estado.productosActivos.map((m) => m.id), isNot(contains(p.id)));
-    });
+        expect(estado.productos.map((m) => m.id), contains(p.id));
+        expect(estado.productosActivos.map((m) => m.id), isNot(contains(p.id)));
+      },
+    );
 
     test('no se repite el código de un producto', () async {
       final estado = EstadoCaja(RepositorioDemo())..usuario = 'Ana';
@@ -78,13 +81,9 @@ void main() {
       );
     });
 
-    test('el aviso aparece cuando el stock baja al mínimo', () async {
+    test('el aviso aparece al quedar el 20 % de lo que se registró', () async {
       final estado = EstadoCaja(RepositorioDemo())..usuario = 'Ana';
-      final p = await estado.guardarProducto(
-        nombre: 'Tela',
-        codigo: 'P001',
-        stockMinimo: Cantidad.de(5),
-      );
+      final p = await estado.guardarProducto(nombre: 'Tela', codigo: 'P001');
       await estado.registrarEnAlmacen(
         operacion: OperacionAlmacen.saldoInicial,
         mercaderiaId: p.id,
@@ -102,8 +101,21 @@ void main() {
         entrada: false,
         glosa: 'Prueba de aviso',
       );
+      // Quedan 5 de 20: todavía no.
+      expect(estado.alertasInventario, isEmpty);
 
-      expect(estado.alertasInventario, hasLength(1));
+      await estado.registrarEnAlmacen(
+        operacion: OperacionAlmacen.merma,
+        mercaderiaId: p.id,
+        fecha: DateTime.now(),
+        cantidad: Cantidad.de(1),
+        entrada: false,
+        glosa: 'Prueba de aviso',
+      );
+      // Quedan 4 de 20, el 20 %.
+      expect(estado.alertasInventario.single.mensaje, 'Queda poco');
+      expect(estado.alertasInventario.single.base, Cantidad.de(20));
+      expect(estado.porReponer(p.id), isTrue);
     });
 
     test('un producto desactivado no genera aviso', () async {

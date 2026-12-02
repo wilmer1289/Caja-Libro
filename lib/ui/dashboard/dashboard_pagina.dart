@@ -165,8 +165,9 @@ class _TarjetaProductosPorReponer extends StatelessWidget {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: (hayAlertas ? Tokens.salio : Tokens.entro)
-                      .withValues(alpha: .10),
+                  color: (hayAlertas ? Tokens.salio : Tokens.entro).withValues(
+                    alpha: .10,
+                  ),
                   borderRadius: BorderRadius.circular(13),
                 ),
                 child: Icon(
@@ -193,13 +194,13 @@ class _TarjetaProductosPorReponer extends StatelessWidget {
                     Text(
                       hayAlertas
                           ? alertas
-                              .take(3)
-                              .map(
-                                (a) =>
-                                    '${a.producto.nombre}: ${Cantidad.texto(a.cantidad)} ${a.producto.abreviaturaUnidad}',
-                              )
-                              .join(' · ')
-                          : 'No hay productos por debajo de su stock mínimo.',
+                                .take(3)
+                                .map(
+                                  (a) =>
+                                      '${a.producto.nombre}: ${Cantidad.texto(a.cantidad)} ${a.producto.abreviaturaUnidad}',
+                                )
+                                .join(' · ')
+                          : 'Ningún producto bajó al 20 % de lo que tenía.',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

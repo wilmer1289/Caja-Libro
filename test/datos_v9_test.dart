@@ -284,7 +284,7 @@ void main() {
         ruta,
         options: BaseDatos.opciones,
       );
-      expect(await db.getVersion(), 9);
+      expect(await db.getVersion(), Esquema.version);
 
       // La más antigua primero: Pintura es P001.
       final productos = {

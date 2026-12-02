@@ -108,6 +108,8 @@ class RepositorioMovimientos {
     String? unidadCompra,
     int? factorCompra,
     String? unidadFactura,
+    String tipoOtro = '',
+    String unidadOtra = '',
   }) async {
     final existentes = await leerMercaderias();
     Mercaderia? anterior;
@@ -135,6 +137,8 @@ class RepositorioMovimientos {
       unidadCompra: _limpio(unidadCompra),
       factorCompra: factorCompra,
       unidadFactura: unidadFactura ?? '',
+      tipoOtro: tipoOtro,
+      unidadOtra: unidadOtra,
     );
     final limpio = ReglasMercaderia.validarProducto(
       candidato,
@@ -150,6 +154,156 @@ class RepositorioMovimientos {
     }
     return limpio;
   }
+
+  /// Muchos productos nuevos de una vez, cada uno con su inventario inicial:
+  /// lo que trae un Excel. Se revisan todos antes de guardar, y entran todos
+  /// juntos o ninguno. Los que vienen sin código toman los siguientes libres
+  /// (P001, P002…); sin unidad, van en unidades. Un producto con cantidad
+  /// cero entra sin stock y sin costo.
+  ///
+  /// Es lo mismo que [guardarProducto] más [registrarEnAlmacen] con el saldo
+  /// inicial, pero leyendo la base una sola vez: con miles de filas, hacerlo
+  /// de uno en uno relee todo el catálogo y todo el kardex en cada fila.
+  Future<List<Mercaderia>> importarProductos(
+    List<ProductoPorImportar> filas, {
+    required DateTime fecha,
+    String? registradoPor,
+    void Function(int hechos, int total)? alAvanzar,
+  }) async {
+    if (filas.isEmpty) return const [];
+    final existentes = await leerMercaderias();
+    final nombres = {for (final m in existentes) Mercaderia.claveDe(m.nombre)};
+    final codigos = {for (final m in existentes) m.codigo};
+    // Los automáticos siguen al mayor del catálogo y saltan los del archivo.
+    var siguiente = ReglasMercaderia.siguienteNumero(codigos);
+
+    String quien(int i) {
+      final nombre = Mercaderia.limpiarNombre(filas[i].nombre);
+      return nombre.isEmpty ? 'El producto ${i + 1}' : nombre;
+    }
+
+    // Primero los códigos escritos, para que los sugeridos no los pisen.
+    final escritos = <String?>[];
+    for (final (i, fila) in filas.indexed) {
+      final escrito = (fila.codigo ?? '').trim();
+      if (escrito.isEmpty) {
+        escritos.add(null);
+        continue;
+      }
+      final String codigo;
+      try {
+        codigo = ReglasMercaderia.validarCodigo(escrito);
+      } on ArgumentError catch (e) {
+        throw ArgumentError('${quien(i)}: ${e.message}');
+      }
+      if (!codigos.add(codigo)) {
+        throw ArgumentError(
+          '${quien(i)}: Ya hay un producto con el código $codigo.',
+        );
+      }
+      escritos.add(codigo);
+    }
+
+    final ahora = _alMilisegundo(DateTime.now());
+    final productos = <Mercaderia>[];
+    final conStock = <(Mercaderia, ProductoPorImportar)>[];
+    for (final (i, fila) in filas.indexed) {
+      var codigo = escritos[i];
+      while (codigo == null) {
+        final propuesto = ReglasMercaderia.codigoNumero(siguiente++);
+        if (codigos.add(propuesto)) codigo = propuesto;
+      }
+      try {
+        final producto = ReglasMercaderia.validarProducto(
+          Mercaderia(
+            id: _uuid.v4(),
+            nombre: fila.nombre,
+            creadoEn: ahora,
+            codigo: codigo,
+            tipoExistencia: fila.tipoExistencia,
+            tipoOtro: fila.tipoOtro,
+            unidad: fila.unidad,
+            unidadOtra: fila.unidadOtra,
+            precioSugerido: fila.precioVenta,
+            unidadCompra: _limpio(fila.unidadCompra),
+            factorCompra: fila.factorCompra,
+            unidadFactura: fila.unidadFactura ?? '',
+          ),
+          otros: const [],
+        );
+        if (!nombres.add(Mercaderia.claveDe(producto.nombre))) {
+          throw ArgumentError('Ya existe una mercadería con ese nombre.');
+        }
+        if (fila.cantidad < 0) {
+          throw ArgumentError('La cantidad no puede ser negativa.');
+        }
+        if (fila.cantidad > 0) {
+          ReglasMercaderia.validarCantidad(producto, fila.cantidad);
+          final costo = fila.costoTotal;
+          if (costo == null) {
+            throw ArgumentError('Escribe cuánto costó el inventario inicial.');
+          }
+          if (costo <= 0 || costo > Importe.maximoCentavos) {
+            throw ArgumentError('El costo tiene que ser mayor que cero.');
+          }
+          conStock.add((producto, fila));
+        }
+        productos.add(producto);
+      } on ArgumentError catch (e) {
+        throw ArgumentError('${quien(i)}: ${e.message}');
+      }
+    }
+
+    if (conStock.isNotEmpty) await validarFecha(fecha);
+    final ids = [for (var i = 0; i < conStock.length; i++) _uuid.v4()];
+    final quienRegistra = _limpio(registradoPor);
+    List<LineaAlmacen> lineas(int primerNumero) => [
+      for (final (i, (producto, fila)) in conStock.indexed)
+        LineaAlmacen(
+          id: ids[i],
+          mercaderiaId: producto.id,
+          fecha: fecha,
+          numero: primerNumero + i,
+          operacion: OperacionAlmacen.saldoInicial,
+          entrada: true,
+          cantidad: fila.cantidad,
+          costoTotal: fila.costoTotal,
+          registradoPor: quienRegistra,
+        ),
+    ];
+    // Son productos nuevos: su kardex no depende del de los demás.
+    _revisarConKardex(lineas(1));
+
+    await insertarImportacion(
+      productos,
+      lineas,
+      creadoEn: ahora,
+      alAvanzar: alAvanzar,
+    );
+    if (conStock.isNotEmpty) {
+      final negocio = await leerNegocio();
+      final dia = DateTime(fecha.year, fecha.month, fecha.day);
+      final desde = negocio.kardexDesde;
+      if (desde == null || dia.isBefore(desde)) {
+        await guardarNegocio(negocio.copiarCon(kardexDesde: dia));
+      }
+    }
+    return productos;
+  }
+
+  /// Guarda los productos importados con sus saldos iniciales: todos o
+  /// ninguno. La demo web lo reemplaza.
+  Future<void> insertarImportacion(
+    List<Mercaderia> productos,
+    List<LineaAlmacen> Function(int primerNumero) lineas, {
+    required DateTime creadoEn,
+    void Function(int hechos, int total)? alAvanzar,
+  }) => _kardexDao.importar(
+    productos,
+    lineas,
+    creadoEn: creadoEn,
+    alAvanzar: alAvanzar,
+  );
 
   /// Guardan el producto ya revisado. La demo web los reemplaza.
   Future<void> insertarProducto(Mercaderia producto) =>
@@ -1417,6 +1571,48 @@ class RepositorioMovimientos {
     await _dao.guardarVarios(aGuardar);
     return true;
   }
+}
+
+/// Un producto que llega de un Excel, con su inventario inicial.
+///
+/// `codigo` vacío toma el siguiente libre. `cantidad` va en milésimas
+/// ([Cantidad.escala]); en cero, el producto entra sin stock y `costoTotal`
+/// no hace falta. `precioVenta` y `costoTotal` van en centavos.
+class ProductoPorImportar {
+  const ProductoPorImportar({
+    required this.nombre,
+    this.codigo,
+    this.unidad = '07',
+    this.precioVenta,
+    this.cantidad = 0,
+    this.costoTotal,
+    this.tipoExistencia = '01',
+    this.tipoOtro = '',
+    this.unidadOtra = '',
+    this.unidadCompra,
+    this.factorCompra,
+    this.unidadFactura,
+  });
+
+  final String nombre;
+  final String? codigo;
+  final String unidad;
+
+  /// El precio de venta sin IGV, en centavos.
+  final int? precioVenta;
+
+  /// Lo que hay al empezar, en milésimas; cero entra sin stock.
+  final int cantidad;
+
+  /// Lo que costó todo lo que hay, sin IGV, en centavos.
+  final int? costoTotal;
+
+  final String tipoExistencia;
+  final String tipoOtro;
+  final String unidadOtra;
+  final String? unidadCompra;
+  final int? factorCompra;
+  final String? unidadFactura;
 }
 
 /// Un movimiento ya revisado, listo para numerarse y guardarse.

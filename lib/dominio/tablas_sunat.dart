@@ -242,6 +242,11 @@ class TablasSunat {
   /// sin comprobante.
   static const otros = '00';
 
+  /// «99 Otros (especificar)» de la Tabla 5 y de la Tabla 6. El producto
+  /// guarda aparte lo que se especificó.
+  static const otraExistencia = '99';
+  static const otraUnidad = '99';
+
   static TipoExistencia? tipoExistencia(String codigo) =>
       _buscar(tiposDeExistencia, codigo, (t) => t.codigo);
 

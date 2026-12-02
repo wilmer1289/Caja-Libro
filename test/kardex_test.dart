@@ -173,10 +173,17 @@ void main() {
     expect(k.saldosFinDeAnio(2026)['A']!.costo, 200);
     expect(k.margenPorProducto('A', Periodo.mes, referencia: octubre), 50);
     expect(k.sinMovimiento([a, b], Periodo.mes, referencia: octubre), [b]);
-    expect(
-      k.alertas([a, b], minimos: {'A': 2000}).single.mensaje,
-      'Queda poco',
-    );
+    // A entró con 3 y quedan 2; B, con 1 y queda 1: ninguno por reponer.
+    expect(k.alertas([a, b]), isEmpty);
+    expect(k.baseDeReposicion('A'), 3000);
+    final poco = Kardex.de([
+      linea(0, compra, 9000, producto: 'A', costo: 900),
+      linea(1, inicial, 5000, producto: 'A', costo: 500, dia: 3),
+      linea(2, venta, 13000, producto: 'A', precio: 1300, dia: 4),
+    ]);
+    // El inventario inicial manda sobre la compra: 1 de 5 es el 20 %.
+    expect(poco.baseDeReposicion('A'), 5000);
+    expect(poco.alertas([a]).single.mensaje, 'Queda poco');
     expect(Kardex.de([]).alertas([a]).single.mensaje, 'Sin stock');
   });
 }

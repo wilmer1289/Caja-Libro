@@ -7,6 +7,7 @@ import '../../dominio/almacen.dart';
 import '../../dominio/importe.dart';
 import '../../dominio/mercaderia.dart';
 import '../inventario/producto_dialogo.dart';
+import '../widgets/selector_producto.dart';
 
 /// Borrador editable de una línea del paso Productos.
 ///
@@ -107,11 +108,15 @@ class LineaProducto extends StatelessWidget {
     required this.onCambio,
     required this.onSeleccionar,
     required this.onQuitar,
+    this.ocupados = const {},
   });
 
   final int indice;
   final LineaProductoBorrador borrador;
   final List<Mercaderia> productos;
+
+  /// Los productos que ya están en otra línea, con el aviso que se muestra.
+  final Map<String, String> ocupados;
   final bool compra;
   final DateTime fecha;
   final int Function(String id) stockDisponible;
@@ -203,31 +208,28 @@ class LineaProducto extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey('producto-$indice-${borrador.mercaderiaId}'),
-                  initialValue: borrador.mercaderiaId,
-                  isExpanded: true,
-                  menuMaxHeight: 300,
-                  decoration: const InputDecoration(
-                    labelText: 'Producto',
-                    hintText: 'Elige un producto',
-                    isDense: true,
-                  ),
-                  items: [
-                    for (final p in productos)
-                      DropdownMenuItem(
-                        value: p.id,
-                        child: Text(p.nombre, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: onSeleccionar,
+                child: SelectorProducto(
+                  productos: productos,
+                  valor: borrador.mercaderiaId,
+                  ocupados: ocupados,
+                  detalle: (p) => textoStock(p, stockDisponible(p.id)),
+                  alElegir: onSeleccionar,
+                  // En una compra no se pregunta cuánto hay: lo trae ella.
+                  alCrear: (nombre) async => (await ProductoDialogo.abrir(
+                    context,
+                    nombre: nombre,
+                    conStock: !compra,
+                  ))?.id,
                 ),
               ),
               const SizedBox(width: 8),
               IconButton.filledTonal(
                 tooltip: 'Agregar producto',
                 onPressed: () async {
-                  final nuevo = await ProductoDialogo.abrir(context);
+                  final nuevo = await ProductoDialogo.abrir(
+                    context,
+                    conStock: !compra,
+                  );
                   if (context.mounted && nuevo != null) {
                     onSeleccionar(nuevo.id);
                   }

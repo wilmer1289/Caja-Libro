@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../dominio/almacen.dart';
+import '../../dominio/mercaderia.dart';
 import '../db/base_datos.dart';
 import '../db/esquema.dart';
 
@@ -81,6 +82,52 @@ class KardexDao {
       );
     }
     return lineas;
+  }
+
+  /// Productos nuevos con sus saldos iniciales, en una sola transacción y
+  /// por tandas: entran todos o ninguno. Las líneas se numeran desde el
+  /// siguiente libre y van detrás de su producto. `alAvanzar` dice cuántos
+  /// productos van guardados, para la ventana de progreso.
+  Future<List<LineaAlmacen>> importar(
+    List<Mercaderia> productos,
+    List<LineaAlmacen> Function(int primerNumero) construir, {
+    required DateTime creadoEn,
+    int tanda = 250,
+    void Function(int hechos, int total)? alAvanzar,
+  }) async {
+    final db = await _db;
+    return db.transaction((txn) async {
+      final tope = await txn.rawQuery(
+        'SELECT MAX(numero) AS tope FROM ${Esquema.tablaKardex}',
+      );
+      final lineas = construir(((tope.first['tope'] as int?) ?? 0) + 1);
+      final porProducto = <String, List<LineaAlmacen>>{};
+      for (final l in lineas) {
+        (porProducto[l.mercaderiaId] ??= []).add(l);
+      }
+      for (var i = 0; i < productos.length; i += tanda) {
+        final fin = i + tanda < productos.length ? i + tanda : productos.length;
+        final lote = txn.batch();
+        for (var j = i; j < fin; j++) {
+          final producto = productos[j];
+          lote.insert(
+            Esquema.tablaMercaderias,
+            producto.aMapa(),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+          for (final l in porProducto[producto.id] ?? const <LineaAlmacen>[]) {
+            lote.insert(
+              Esquema.tablaKardex,
+              l.aMapa(creadoEn: creadoEn),
+              conflictAlgorithm: ConflictAlgorithm.abort,
+            );
+          }
+        }
+        await lote.commit(noResult: true);
+        alAvanzar?.call(fin, productos.length);
+      }
+      return lineas;
+    });
   }
 
   /// Una línea suelta, en su propia transacción.

@@ -281,8 +281,6 @@ class _InicioState extends State<Inicio> {
                                 compacto: estrecho,
                                 onPressed: () => _registrar(Tipo.salio),
                               ),
-                              const SizedBox(width: 10),
-                              const _BotonSync(),
                             ],
                           ),
                           Expanded(child: pagina),
@@ -323,7 +321,8 @@ class _InicioState extends State<Inicio> {
               onSalir: widget.onSalir,
               onPerfil: () => NegocioPagina.abrir(context),
               compacto: true,
-              acciones: const [_BotonSync()],
+              onInventario: _abrirInventario,
+              alertasInventario: estado.alertasInventario.length,
               alFinal: _BotonMenu(
                 onTap: () => _armazon.currentState?.openEndDrawer(),
               ),
@@ -465,48 +464,6 @@ class _BotonesFlotantes extends StatelessWidget {
           label: const Text('Entró'),
         ),
       ],
-    );
-  }
-}
-
-class _BotonSync extends StatelessWidget {
-  const _BotonSync();
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: 'Respaldar en la nube',
-      icon: const Icon(
-        Icons.cloud_off_outlined,
-        color: Tokens.texto2,
-        size: 22,
-      ),
-      onPressed: () async {
-        final mensajero = ScaffoldMessenger.of(context);
-        final estado = context.read<EstadoCaja>();
-        try {
-          final respaldado = await estado.sincronizar();
-          if (!mensajero.mounted) return;
-          // Sin Firebase conectado esto siempre cae acá, y está bien: la app
-          // sirve igual. El mensaje evita que parezca que algo falló.
-          mensajero.showSnackBar(
-            SnackBar(
-              content: Text(
-                respaldado
-                    ? 'Sincronización completada.'
-                    : 'Tus datos están guardados en este equipo. El respaldo en la '
-                          'nube todavía no está activado.',
-              ),
-            ),
-          );
-        } catch (e) {
-          if (mensajero.mounted) {
-            mensajero.showSnackBar(
-              SnackBar(content: Text('No se pudo sincronizar. $e')),
-            );
-          }
-        }
-      },
     );
   }
 }

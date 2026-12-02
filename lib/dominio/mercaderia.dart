@@ -21,6 +21,8 @@ class Mercaderia {
     this.unidadCompra,
     this.factorCompra,
     String? unidadFactura,
+    this.tipoOtro = '',
+    this.unidadOtra = '',
   }) : unidadFactura = unidadFactura ?? '';
 
   final String id;
@@ -61,12 +63,38 @@ class Mercaderia {
   /// KGM, MIL… No es el de la Tabla 6. Vacío quiere decir el de fábrica.
   final String unidadFactura;
 
+  /// Con el tipo 99 de la Tabla 5, cuál es: «Envases retornables». Vacío
+  /// con cualquier otro tipo.
+  final String tipoOtro;
+
+  /// Con la unidad 99 de la Tabla 6, cuál es: «docena». Vacío con
+  /// cualquier otra unidad.
+  final String unidadOtra;
+
   /// Si la cantidad va sin decimales, como en unidades o cajas.
   bool get cantidadesEnteras => TablasSunat.unidadEntera(unidad);
 
-  /// "und", "kg".
+  /// "und", "kg". Con la unidad 99, lo que se especificó: "docena".
   String get abreviaturaUnidad =>
-      TablasSunat.unidad(unidad)?.abreviatura ?? unidad;
+      unidad == TablasSunat.otraUnidad && unidadOtra.isNotEmpty
+      ? unidadOtra
+      : TablasSunat.unidad(unidad)?.abreviatura ?? unidad;
+
+  /// El tipo como va en el Formato 13.1: «01 Mercadería» o, con el 99,
+  /// «99 Otros: Envases retornables».
+  String get tipoParaFormato =>
+      tipoExistencia == TablasSunat.otraExistencia && tipoOtro.isNotEmpty
+      ? '$tipoExistencia Otros: $tipoOtro'
+      : '$tipoExistencia '
+                '${TablasSunat.tipoExistencia(tipoExistencia)?.descripcion ?? ''}'
+            .trim();
+
+  /// La unidad como va en el Formato 13.1: «07 Unidades» o, con el 99,
+  /// «99 Otros: docena».
+  String get unidadParaFormato =>
+      unidad == TablasSunat.otraUnidad && unidadOtra.isNotEmpty
+      ? '$unidad Otros: $unidadOtra'
+      : '$unidad ${TablasSunat.unidad(unidad)?.descripcion ?? ''}'.trim();
 
   /// El código que va en la factura: el elegido o, si no se eligió, el que
   /// corresponde a su unidad de la Tabla 6.
@@ -108,6 +136,8 @@ class Mercaderia {
     Object? unidadCompra = _sinCambio,
     Object? factorCompra = _sinCambio,
     String? unidadFactura,
+    String? tipoOtro,
+    String? unidadOtra,
   }) {
     return Mercaderia(
       id: id,
@@ -128,6 +158,8 @@ class Mercaderia {
           ? this.factorCompra
           : factorCompra as int?,
       unidadFactura: unidadFactura ?? this.unidadFactura,
+      tipoOtro: tipoOtro ?? this.tipoOtro,
+      unidadOtra: unidadOtra ?? this.unidadOtra,
     );
   }
 
@@ -147,6 +179,8 @@ class Mercaderia {
     'unidad_compra': unidadCompra,
     'factor_compra': factorCompra,
     'unidad_factura': codigoUnidadFactura,
+    'tipo_otro': tipoOtro,
+    'unidad_otra': unidadOtra,
   };
 
   /// Tolerante con las filas de la v7 y la v8, que sólo tenían el nombre.
@@ -164,5 +198,7 @@ class Mercaderia {
     unidadCompra: mapa['unidad_compra'] as String?,
     factorCompra: mapa['factor_compra'] as int?,
     unidadFactura: mapa['unidad_factura'] as String?,
+    tipoOtro: (mapa['tipo_otro'] as String?) ?? '',
+    unidadOtra: (mapa['unidad_otra'] as String?) ?? '',
   );
 }

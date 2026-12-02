@@ -5,6 +5,7 @@ import '../../core/tema.dart';
 import '../../dominio/mercaderia.dart';
 import '../../dominio/tablas_sunat.dart';
 import 'linea_producto.dart';
+import 'registro_componentes.dart';
 
 /// Paso de líneas de productos para compras y ventas.
 ///
@@ -16,7 +17,7 @@ class PasoProductos extends StatelessWidget {
     required this.compra,
     required this.venta,
     required this.esServicio,
-    required this.sinIgv,
+    required this.traeIgv,
     required this.exportacion,
     required this.lineas,
     required this.productos,
@@ -39,7 +40,7 @@ class PasoProductos extends StatelessWidget {
     required this.onCambioLinea,
     required this.onSeleccionarProducto,
     required this.onServicio,
-    required this.onSinIgv,
+    required this.onTraeIgv,
     required this.onExportacion,
     required this.onUsarMonto,
     required this.onTipoComprobante,
@@ -50,7 +51,7 @@ class PasoProductos extends StatelessWidget {
   final bool compra;
   final bool venta;
   final bool esServicio;
-  final bool sinIgv;
+  final bool traeIgv;
   final bool exportacion;
   final List<LineaProductoBorrador> lineas;
   final List<Mercaderia> productos;
@@ -73,7 +74,7 @@ class PasoProductos extends StatelessWidget {
   final ValueChanged<int> onCambioLinea;
   final void Function(int indice, String? id) onSeleccionarProducto;
   final ValueChanged<bool> onServicio;
-  final ValueChanged<bool> onSinIgv;
+  final ValueChanged<bool> onTraeIgv;
   final ValueChanged<bool> onExportacion;
   final VoidCallback onUsarMonto;
   final ValueChanged<String?> onTipoComprobante;
@@ -165,22 +166,14 @@ class PasoProductos extends StatelessWidget {
             ),
         ],
         if (compra) ...[
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: sinIgv,
-            onChanged: (v) => onSinIgv(v ?? false),
-            title: const Text(
-              'Esta compra no tiene IGV',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            subtitle: const Text(
-              'El importe de las líneas será también el monto de la compra.',
-              style: TextStyle(fontSize: 11.5),
-            ),
+          InterruptorIgv(
+            valor: traeIgv,
+            onCambiar: onTraeIgv,
+            detalle: traeIgv
+                ? 'A la suma de las líneas se le agrega el 18 %.'
+                : 'La suma de las líneas es el monto de la compra.',
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           _ComprobanteProveedor(
             tipo: tipoComprobante,
             serie: serieComprobante,
@@ -214,10 +207,17 @@ class PasoProductos extends StatelessWidget {
           for (var i = 0; i < lineas.length; i++) ...[
             if (i > 0) const SizedBox(height: 10),
             LineaProducto(
-              key: ValueKey('linea-producto-$i-${lineas[i].mercaderiaId}'),
+              // La misma línea conserva su estado (y el foco del selector)
+              // aunque cambie de producto o se quite una de arriba.
+              key: ObjectKey(lineas[i]),
               indice: i,
               borrador: lineas[i],
               productos: productos,
+              ocupados: {
+                for (var j = 0; j < lineas.length; j++)
+                  if (j != i && lineas[j].mercaderiaId != null)
+                    lineas[j].mercaderiaId!: 'Ya está en el producto ${j + 1}',
+              },
               compra: compra,
               fecha: fecha,
               stockDisponible: stockDisponible,

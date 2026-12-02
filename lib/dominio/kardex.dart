@@ -4,8 +4,6 @@ import 'periodo.dart';
 
 export 'linea_kardex.dart';
 
-DateTime _dia(DateTime f) => DateTime(f.year, f.month, f.day);
-
 // Redondeo comercial sobre enteros, incluso si el producto excede los 53 bits
 // exactos de la plataforma web.
 int _parte(int total, int cantidad, int unidades) {
@@ -44,10 +42,20 @@ class FilaKardex {
 }
 
 class AlertaStock {
-  const AlertaStock(this.producto, this.cantidad);
+  const AlertaStock(this.producto, this.cantidad, {this.base = 0});
   final Mercaderia producto;
   final int cantidad;
-  String get mensaje => cantidad == 0 ? 'Sin stock' : 'Queda poco';
+
+  /// Las unidades con que se registró el producto (ver
+  /// [Kardex.baseDeReposicion]).
+  final int base;
+
+  String get mensaje => cantidad <= 0 ? 'Sin stock' : 'Queda poco';
+
+  /// Hay que reponer cuando no queda nada, o cuando queda el 20 % o menos
+  /// de las unidades con que se registró: de 20 que entraron, al quedar 4.
+  static bool porReponer(int cantidad, int base) =>
+      cantidad <= 0 || (base > 0 && cantidad * 5 <= base);
 }
 
 /// Reconstruye los saldos a partir de líneas vigentes. No persiste filas.
@@ -61,15 +69,18 @@ class Kardex {
     final motor = Kardex._();
     final vigentes = lineas.where((l) => !l.anulada).toList();
     // El índice conserva el orden de las líneas dentro de un mismo registro.
-    final orden = vigentes.indexed.toList()
-      ..sort((a, b) {
-        final fecha = _dia(a.$2.fecha).compareTo(_dia(b.$2.fecha));
-        if (fecha != 0) return fecha;
-        final numero = a.$2.numero.compareTo(b.$2.numero);
-        return numero != 0 ? numero : a.$1.compareTo(b.$1);
-      });
+    // El día va como número (claveDia): armar fechas en cada comparación
+    // hacía que 10,000 líneas tardaran segundos en ordenarse.
+    final orden =
+        [for (final (i, l) in vigentes.indexed) (i, l, claveDia(l.fecha))]
+          ..sort((a, b) {
+            final fecha = a.$3.compareTo(b.$3);
+            if (fecha != 0) return fecha;
+            final numero = a.$2.numero.compareTo(b.$2.numero);
+            return numero != 0 ? numero : a.$1.compareTo(b.$1);
+          });
     final devuelto = <String, int>{};
-    for (final (_, linea) in orden) {
+    for (final (_, linea, _) in orden) {
       if (motor._porId.containsKey(linea.id)) {
         throw StateError('Línea duplicada: ${linea.id}');
       }
@@ -154,7 +165,10 @@ class Kardex {
     Periodo? periodo,
     DateTime? referencia,
   }) {
-    final rango = periodo?.rango(referencia);
+    final fechas = periodo?.rango(referencia);
+    final rango = fechas == null
+        ? null
+        : (claveDia(fechas.$1), claveDia(fechas.$2));
     return List.unmodifiable(
       (_porProducto[mercaderiaId] ?? <FilaKardex>[]).where(
         (f) => rango == null || _enRango(f, rango),
@@ -162,18 +176,18 @@ class Kardex {
     );
   }
 
-  bool _enRango(FilaKardex f, (DateTime, DateTime) rango) {
-    final dia = _dia(f.linea.fecha);
-    return !dia.isBefore(rango.$1) && !dia.isAfter(rango.$2);
+  bool _enRango(FilaKardex f, (int, int) rango) {
+    final dia = claveDia(f.linea.fecha);
+    return dia >= rango.$1 && dia <= rango.$2;
   }
 
   SaldoAlmacen saldo(String mercaderiaId, {DateTime? al}) {
     final historial = _porProducto[mercaderiaId];
     if (historial == null) return SaldoAlmacen.cero;
     if (al == null) return historial.last.saldo;
-    final corte = _dia(al);
+    final corte = claveDia(al);
     for (final fila in historial.reversed) {
-      if (!_dia(fila.linea.fecha).isAfter(corte)) return fila.saldo;
+      if (claveDia(fila.linea.fecha) <= corte) return fila.saldo;
     }
     return SaldoAlmacen.cero;
   }
@@ -195,7 +209,7 @@ class Kardex {
     required DateTime hasta,
   }) {
     final cuentas = <String, int>{};
-    final rango = (_dia(desde), _dia(hasta));
+    final rango = (claveDia(desde), claveDia(hasta));
     for (final fila in _porId.values.where((f) => _enRango(f, rango))) {
       final l = fila.linea;
       final devolucion = l.operacion == OperacionAlmacen.devolucionRecibida;
@@ -218,14 +232,39 @@ class Kardex {
       id: saldo(id, al: DateTime(anio, 12, 31)),
   };
 
-  List<AlertaStock> alertas(
-    List<Mercaderia> catalogo, {
-    Map<String, int> minimos = const {},
-  }) => [
-    for (final p in catalogo)
-      if (saldo(p.id).cantidad <= (minimos[p.id] ?? 0))
-        AlertaStock(p, saldo(p.id).cantidad),
+  /// Las unidades con que se registró el producto: las de su inventario
+  /// inicial o, si no tuvo, las de su primera compra. Es la medida para
+  /// saber cuándo queda poco ([AlertaStock.porReponer]). Cero si todavía no
+  /// entró nada.
+  int baseDeReposicion(String id) {
+    final filas = _porProducto[id];
+    if (filas == null) return 0;
+    int? compra;
+    for (final f in filas) {
+      final linea = f.linea;
+      if (linea.operacion == OperacionAlmacen.saldoInicial) {
+        return linea.cantidad;
+      }
+      if (compra == null && linea.operacion == OperacionAlmacen.compra) {
+        compra = linea.cantidad;
+      }
+    }
+    return compra ?? 0;
+  }
+
+  /// Los productos por reponer: sin stock, o con el 20 % o menos de las
+  /// unidades con que se registraron.
+  List<AlertaStock> alertas(List<Mercaderia> catalogo) => [
+    for (final p in catalogo) ?_alerta(p),
   ];
+
+  AlertaStock? _alerta(Mercaderia producto) {
+    final cantidad = saldo(producto.id).cantidad;
+    final base = baseDeReposicion(producto.id);
+    return AlertaStock.porReponer(cantidad, base)
+        ? AlertaStock(producto, cantidad, base: base)
+        : null;
+  }
 
   List<Mercaderia> sinMovimiento(
     List<Mercaderia> catalogo,

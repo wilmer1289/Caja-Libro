@@ -24,7 +24,9 @@ class Esquema {
   ///     comprobante, si es una exportación, quién lo registró y si se
   ///     anuló; el negocio, su método de valuación; y la tabla `cierres`,
   ///     los meses cerrados.
-  static const version = 9;
+  /// v10: lo que se especificó con «99 Otros» en el tipo de existencia y en
+  ///      la unidad de medida.
+  static const version = 10;
 
   static const tablaMovimientos = 'movimientos';
   static const tablaNegocio = 'negocio';
@@ -53,7 +55,9 @@ class Esquema {
       activo          INTEGER NOT NULL DEFAULT 1,
       unidad_compra   TEXT,
       factor_compra   INTEGER CHECK (factor_compra > 0),
-      unidad_factura  TEXT    NOT NULL DEFAULT 'NIU'
+      unidad_factura  TEXT    NOT NULL DEFAULT 'NIU',
+      tipo_otro       TEXT    NOT NULL DEFAULT '',
+      unidad_otra     TEXT    NOT NULL DEFAULT ''
     )
   ''';
 
@@ -150,6 +154,13 @@ class Esquema {
     (tablaMovimientos, 'reemplazado_por', 'TEXT'),
     (tablaNegocio, 'metodo_valuacion', "TEXT NOT NULL DEFAULT 'promedio'"),
     (tablaNegocio, 'kardex_desde', 'INTEGER'),
+  ];
+
+  /// Las columnas de la v10. Lo ya guardado queda sin especificar: hasta
+  /// ahora no se podía elegir el 99.
+  static const columnasV10 = <(String, String, String)>[
+    (tablaMercaderias, 'tipo_otro', "TEXT NOT NULL DEFAULT ''"),
+    (tablaMercaderias, 'unidad_otra', "TEXT NOT NULL DEFAULT ''"),
   ];
 
   /// Después de las columnas: los tipos de mercadería que ya existían

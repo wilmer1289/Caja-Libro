@@ -50,8 +50,7 @@ class FilaRegistro {
   /// El motivo de una merma o un ajuste.
   final String glosa;
 
-  bool get esSaldoInicial =>
-      operacion == OperacionAlmacen.saldoInicial.codigo;
+  bool get esSaldoInicial => operacion == OperacionAlmacen.saldoInicial.codigo;
 
   /// Si es el saldo que viene del período anterior.
   bool get arrastrado => fila == null;
@@ -120,9 +119,11 @@ class RegistroInventario {
         ),
       );
     }
+    final primero = claveDia(inicio);
+    final ultimo = claveDia(fin);
     for (final f in kardex.filas(producto.id)) {
-      final dia = _dia(f.linea.fecha);
-      if (dia.isBefore(inicio) || dia.isAfter(fin)) continue;
+      final dia = claveDia(f.linea.fecha);
+      if (dia < primero || dia > ultimo) continue;
       final l = f.linea;
       final inicial = l.operacion == OperacionAlmacen.saldoInicial;
       filas.add(
@@ -161,8 +162,9 @@ class RegistroInventario {
     required DateTime desde,
     required DateTime hasta,
   }) => [
-    for (final p in List.of(productos)
-      ..sort((a, b) => a.codigo.compareTo(b.codigo)))
+    for (final p in List.of(
+      productos,
+    )..sort((a, b) => a.codigo.compareTo(b.codigo)))
       RegistroInventario.de(
         kardex,
         negocio: negocio,
@@ -226,25 +228,12 @@ class RegistroInventario {
   List<(String, String)> encabezado({bool valorizado = true}) => [
     ('PERÍODO', periodo),
     ('RUC', negocio.documento),
-    (
-      'APELLIDOS Y NOMBRES, DENOMINACIÓN O RAZÓN SOCIAL',
-      negocio.razonSocial,
-    ),
+    ('APELLIDOS Y NOMBRES, DENOMINACIÓN O RAZÓN SOCIAL', negocio.razonSocial),
     ('ESTABLECIMIENTO (1)', negocio.direccion),
     ('CÓDIGO DE LA EXISTENCIA', producto.codigo),
-    (
-      'TIPO (TABLA 5)',
-      '${producto.tipoExistencia} '
-          '${TablasSunat.tipoExistencia(producto.tipoExistencia)?.descripcion ?? ''}'
-          .trim(),
-    ),
+    ('TIPO (TABLA 5)', producto.tipoParaFormato),
     ('DESCRIPCIÓN', producto.nombre),
-    (
-      'CÓDIGO DE LA UNIDAD DE MEDIDA (TABLA 6)',
-      '${producto.unidad} '
-          '${TablasSunat.unidad(producto.unidad)?.descripcion ?? ''}'
-          .trim(),
-    ),
+    ('CÓDIGO DE LA UNIDAD DE MEDIDA (TABLA 6)', producto.unidadParaFormato),
     if (valorizado)
       ('MÉTODO DE VALUACIÓN', negocio.metodoValuacion.etiqueta.toUpperCase()),
   ];

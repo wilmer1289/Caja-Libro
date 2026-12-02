@@ -129,7 +129,7 @@ void main() {
     final precio = find.byWidgetPredicate(
       (w) =>
           w is TextField &&
-          w.decoration?.labelText == 'Precio sugerido de venta',
+          w.decoration?.labelText == 'Precio de venta (sin IGV)',
     );
     await tester.enterText(precio, '20');
     await tester.tap(find.text('Agregar producto').last);

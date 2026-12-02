@@ -197,7 +197,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
   final _serieComprobanteProveedor = TextEditingController();
   final _numeroComprobanteProveedor = TextEditingController();
   final List<LineaProductoBorrador> _lineas = [];
-  bool _sinIgvCompra = false;
+
+  /// Si el comprobante de lo que sale trae IGV. Null mientras nadie toca
+  /// el interruptor: entonces manda [_traeIgvPorDefecto].
+  bool? _traeIgvElegido;
   bool _ventaExportacion = false;
   bool _ventaEsServicio = false;
   String _tipoComprobanteProveedor = TablasSunat.factura;
@@ -209,10 +212,18 @@ class _RegistroHojaState extends State<RegistroHoja> {
   bool get _compraMercaderia => _categoriaId == 'mercaderia';
   bool get _venta => _categoriaId == 'ventas';
   bool get _pideProductos => _compraMercaderia || _venta;
+  bool get _salio => widget.tipo == Tipo.salio;
+
+  /// Lo que sale va sin IGV hasta que se diga que la factura lo trae:
+  /// muchas compras chicas vienen con boleta o recibo. Sólo una categoría
+  /// propia creada con «El monto trae IGV» lo trae de entrada, porque así
+  /// lo pidió quien la creó.
+  bool get _traeIgvPorDefecto => _categoria?.propia ?? false;
+
+  bool get _traeIgv => _traeIgvElegido ?? _traeIgvPorDefecto;
+
   bool get _conIgv =>
-      _afectoIgv &&
-      !(_compraMercaderia && _sinIgvCompra) &&
-      !(_venta && _ventaExportacion);
+      _afectoIgv && !(_salio && !_traeIgv) && !(_venta && _ventaExportacion);
 
   int get _baseParaLineas {
     final monto = _centavos ?? 0;
@@ -233,12 +244,24 @@ class _RegistroHojaState extends State<RegistroHoja> {
   int get _montoCalculadoLineas =>
       ReglasMercaderia.montoParaLineas(_sumaLineas, conIgv: _conIgv);
 
+  /// El kardex sin la operación que se corrige. Al registrar algo nuevo es el
+  /// del almacén, que ya está armado; al corregir se arma una vez y se
+  /// guarda hasta que cambien las líneas. Lo pide cada línea en cada tecla.
   Kardex get _kardexFormulario {
-    final lineas = context.read<EstadoCaja>().lineasAlmacen.where(
-      (l) => widget.original == null || l.movimientoId != widget.original!.id,
+    final estado = context.read<EstadoCaja>();
+    final original = widget.original;
+    if (original == null) return estado.kardexDelAlmacen;
+    final lineas = estado.lineasAlmacen;
+    final guardado = _kardexSinOriginal;
+    if (guardado != null && identical(guardado.$1, lineas)) return guardado.$2;
+    final kardex = Kardex.de(
+      lineas.where((l) => l.movimientoId != original.id).toList(),
     );
-    return Kardex.de(lineas.toList());
+    _kardexSinOriginal = (lineas, kardex);
+    return kardex;
   }
+
+  (List<LineaAlmacen>, Kardex)? _kardexSinOriginal;
 
   final _contraparte = TextEditingController();
   final _documento = TextEditingController();
@@ -344,7 +367,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
     _conRecibo = original == null
         ? estado.reciboPorDefecto
         : original.numeroRecibo != null;
-    _sinIgvCompra = original?.sinIgv ?? false;
+    _traeIgvElegido = original?.tieneIgv;
     _ventaExportacion = original?.exportacion ?? false;
     _ventaEsServicio =
         original != null &&
@@ -643,6 +666,22 @@ class _RegistroHojaState extends State<RegistroHoja> {
     if (mounted && elegida != null) setState(() => _fecha = elegida);
   }
 
+  void _cambiarTraeIgv(bool valor) => setState(() {
+    _traeIgvElegido = valor;
+    _seguirMonto();
+    _errorProductos = null;
+  });
+
+  /// Una compra de una sola línea que nadie tocó a mano sigue al monto:
+  /// su importe es el monto sin el IGV, si la factura lo trae.
+  void _seguirMonto() {
+    if (_compraMercaderia && _lineas.length == 1 && _centavos != null) {
+      if (_lineas.single.autoImporte) {
+        _lineas.single.valor.text = _dinero(_baseParaLineas);
+      }
+    }
+  }
+
   void _elegirCategoria(Categoria c) {
     setState(() {
       _categoriaId = c.id;
@@ -651,7 +690,6 @@ class _RegistroHojaState extends State<RegistroHoja> {
       }
       _lineas.clear();
       _ventaEsServicio = false;
-      _sinIgvCompra = false;
       _ventaExportacion = false;
       _errorProductos = null;
       _errorComprobanteProveedor = null;
@@ -1106,7 +1144,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
               lineas: _lineasNuevas,
               comprobante: _comprobanteProveedor,
               exportacion: _venta && _ventaExportacion,
-              sinIgv: _compraMercaderia && _sinIgvCompra,
+              sinIgv: _salio && !_traeIgv,
             )
           : await estado.corregir(
               widget.original!,
@@ -1134,7 +1172,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
               lineas: _lineasNuevas,
               comprobante: _comprobanteProveedor,
               exportacion: _venta && _ventaExportacion,
-              sinIgv: _compraMercaderia && _sinIgvCompra,
+              sinIgv: _salio && !_traeIgv,
             );
       if (_conRecibo && _tesoreroFijo) {
         await estado.usarTesorero(_tesorero.text);
@@ -1208,6 +1246,8 @@ class _RegistroHojaState extends State<RegistroHoja> {
       monto: _monto,
       centavos: centavos,
       mostrarIgv: _conIgv,
+      traeIgv: _salio && _afectoIgv ? _traeIgv : null,
+      onTraeIgv: _cambiarTraeIgv,
       errorMonto: _errorMonto,
       categoria: _categoria,
       categoriaId: _categoriaId,
@@ -1231,11 +1271,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
       bloqueaCajaCerrada: _bloqueaCajaCerrada,
       onMontoChanged: (_) => setState(() {
         if (_exigeCliente) _masDatos = true;
-        if (_compraMercaderia && _lineas.length == 1 && _centavos != null) {
-          if (_lineas.single.autoImporte) {
-            _lineas.single.valor.text = _dinero(_baseParaLineas);
-          }
-        }
+        _seguirMonto();
         _errorProductos = null;
       }),
       onMontoSubmitted: (_) => _ultimoPaso ? _guardar() : _continuar(),
@@ -1257,7 +1293,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
       compra: _compraMercaderia,
       venta: _venta,
       esServicio: _ventaEsServicio,
-      sinIgv: _sinIgvCompra,
+      traeIgv: _traeIgv,
       exportacion: _ventaExportacion,
       lineas: _lineas,
       productos: estado.productosActivos,
@@ -1301,10 +1337,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
         }
         _errorProductos = null;
       }),
-      onSinIgv: (valor) => setState(() {
-        _sinIgvCompra = valor;
-        _errorProductos = null;
-      }),
+      onTraeIgv: _cambiarTraeIgv,
       onExportacion: (valor) => setState(() {
         _ventaExportacion = valor;
         _errorProductos = null;

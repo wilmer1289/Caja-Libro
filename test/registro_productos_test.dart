@@ -16,6 +16,7 @@ import 'package:mi_caja/estado/estado_caja.dart';
 import 'package:mi_caja/ui/historial/acciones_movimiento.dart';
 import 'package:mi_caja/ui/registro/linea_producto.dart';
 import 'package:mi_caja/ui/registro/registro_hoja.dart';
+import 'package:mi_caja/ui/widgets/selector_producto.dart';
 import 'package:provider/provider.dart';
 
 void main() {
@@ -78,9 +79,7 @@ void main() {
     (w) => w is TextField && (w.decoration?.hintText ?? '').startsWith(prefijo),
   );
 
-  Finder selectorProducto() => find.byWidgetPredicate(
-    (w) => w is DropdownButtonFormField && w.decoration.labelText == 'Producto',
-  );
+  Finder selectorProducto() => find.byType(SelectorProducto);
 
   Future<void> elegirProducto(
     WidgetTester tester,
@@ -152,6 +151,9 @@ void main() {
       await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
       expect(find.text('Productos'), findsWidgets);
+      // Lo que sale va sin IGV salvo que se diga: esta factura lo trae.
+      await tester.tap(find.text('La factura trae IGV'));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('Agregar producto'));
       await tester.pumpAndSettle();
@@ -278,6 +280,11 @@ void main() {
       );
       await abrirRegistro(tester);
       await tester.enterText(find.byType(TextField).first, '118');
+      // La factura trae IGV: se enciende y se ve cuánto es.
+      await tester.ensureVisible(find.text('La factura trae IGV'));
+      await tester.tap(find.text('La factura trae IGV'));
+      await tester.pumpAndSettle();
+      expect(find.text('Incluye IGV S/ 18.00'), findsOneWidget);
       await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
 
@@ -411,6 +418,11 @@ void main() {
       );
       await abrirRegistro(tester);
       await tester.enterText(find.byType(TextField).first, '118');
+      // La factura trae IGV: se enciende y se ve cuánto es.
+      await tester.ensureVisible(find.text('La factura trae IGV'));
+      await tester.tap(find.text('La factura trae IGV'));
+      await tester.pumpAndSettle();
+      expect(find.text('Incluye IGV S/ 18.00'), findsOneWidget);
       await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
 
@@ -430,54 +442,61 @@ void main() {
     },
   );
 
-  testWidgets('una compra marcada sin IGV cuadra el importe con las líneas', (
-    tester,
-  ) async {
-    final repo = RepositorioDemo();
-    await repo.guardarProducto(nombre: 'Pintura');
-    final estado = EstadoCaja(repo);
-    await estado.cargar();
-    estado.ultimoMedio = MedioPago.yape;
-    estado.ultimaCategoriaEgreso = 'mercaderia';
+  testWidgets(
+    'una compra va sin IGV si no se dice otra cosa y cuadra con las líneas',
+    (tester) async {
+      final repo = RepositorioDemo();
+      await repo.guardarProducto(nombre: 'Pintura');
+      final estado = EstadoCaja(repo);
+      await estado.cargar();
+      estado.ultimoMedio = MedioPago.yape;
+      estado.ultimaCategoriaEgreso = 'mercaderia';
 
-    await montar(
-      tester,
-      estado,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: FilledButton(
-              onPressed: () => RegistroHoja.abrir(context, Tipo.salio),
-              child: const Text('Abrir registro'),
+      await montar(
+        tester,
+        estado,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => RegistroHoja.abrir(context, Tipo.salio),
+                child: const Text('Abrir registro'),
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await abrirRegistro(tester);
-    await tester.enterText(find.byType(TextField).first, '50');
-    await tester.tap(find.text('Continuar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Esta compra no tiene IGV'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Agregar producto'));
-    await tester.pumpAndSettle();
-    await elegirProducto(tester, 'Pintura');
-    await tester.enterText(campo('Importe de la línea').first, '50');
-    await tester.pumpAndSettle();
-    expect(find.text('Las líneas cuadran con el monto.'), findsOneWidget);
-    expect(find.textContaining('Costo unitario resultante'), findsOneWidget);
+      );
+      await abrirRegistro(tester);
+      await tester.enterText(find.byType(TextField).first, '50');
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SwitchListTile>(
+              find.widgetWithText(SwitchListTile, 'La factura trae IGV'),
+            )
+            .value,
+        isFalse,
+      );
+      await tester.tap(find.text('Agregar producto'));
+      await tester.pumpAndSettle();
+      await elegirProducto(tester, 'Pintura');
+      await tester.enterText(campo('Importe de la línea').first, '50');
+      await tester.pumpAndSettle();
+      expect(find.text('Las líneas cuadran con el monto.'), findsOneWidget);
+      expect(find.textContaining('Costo unitario resultante'), findsOneWidget);
 
-    await completarVoucher(tester);
-    await guardarDesdeVoucher(tester);
-    final compra = (await repo.listar()).single;
-    expect(compra.centavos, 5000);
-    expect(compra.igvCentavos, 0);
-    expect(compra.sinIgv, isTrue);
+      await completarVoucher(tester);
+      await guardarDesdeVoucher(tester);
+      final compra = (await repo.listar()).single;
+      expect(compra.centavos, 5000);
+      expect(compra.igvCentavos, 0);
+      expect(compra.sinIgv, isTrue);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    estado.dispose();
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      estado.dispose();
+    },
+  );
 
   testWidgets(
     'avisa cuando la fecha es anterior al último movimiento del producto',

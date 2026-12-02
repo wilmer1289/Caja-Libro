@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/busqueda.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/kardex.dart';
 import '../../dominio/mercaderia.dart';
 import '../../estado/estado_caja.dart';
 import '../registro/registro_hoja.dart';
@@ -25,10 +29,29 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
   final _buscar = TextEditingController();
   String _filtroEstado = 'Todos';
 
+  /// Lo escrito, ya sin tildes. Se toma un momento después de la última
+  /// letra: escribir «arroz» rápido filtra una vez, no cinco.
+  List<String> _palabras = const [];
+  Timer? _espera;
+
   @override
   void dispose() {
+    _espera?.cancel();
     _buscar.dispose();
     super.dispose();
+  }
+
+  void _alEscribir(String _) {
+    _espera?.cancel();
+    _espera = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) setState(() => _palabras = palabrasDe(_buscar.text));
+    });
+  }
+
+  void _limpiarBusqueda() {
+    _espera?.cancel();
+    _buscar.clear();
+    setState(() => _palabras = const []);
   }
 
   Future<void> _nuevoProducto() async {
@@ -102,6 +125,8 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
         unidadCompra: producto.unidadCompra,
         factorCompra: producto.factorCompra,
         unidadFactura: producto.codigoUnidadFactura,
+        tipoOtro: producto.tipoOtro,
+        unidadOtra: producto.unidadOtra,
       );
     } catch (e) {
       if (!mounted) return;
@@ -111,152 +136,230 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
     }
   }
 
-  List<Mercaderia> _filtrados(List<Mercaderia> productos) {
-    final texto = _buscar.text.trim().toLowerCase();
-    return productos.where((p) {
-      if (_filtroEstado == 'Activos' && !p.activo) return false;
-      if (_filtroEstado == 'Inactivos' && p.activo) return false;
-      if (texto.isEmpty) return true;
-      return p.nombre.toLowerCase().contains(texto) ||
-          p.codigo.toLowerCase().contains(texto);
-    }).toList();
+  // Lo que ya se filtró, para no repetirlo en cada redibujo: se rehace sólo
+  // si cambia el catálogo, el kardex, lo escrito o el filtro.
+  List<Mercaderia>? _catalogo;
+  List<String> _claves = const [];
+  (List<Mercaderia>, Kardex, List<String>, String, List<Mercaderia>)? _ultimo;
+
+  List<Mercaderia> _filtrados(EstadoCaja estado) {
+    final productos = estado.productos;
+    final kardex = estado.kardex;
+    final ultimo = _ultimo;
+    if (ultimo != null &&
+        identical(ultimo.$1, productos) &&
+        identical(ultimo.$2, kardex) &&
+        identical(ultimo.$3, _palabras) &&
+        ultimo.$4 == _filtroEstado) {
+      return ultimo.$5;
+    }
+    if (!identical(_catalogo, productos)) {
+      _catalogo = productos;
+      _claves = [
+        for (final p in productos) paraBuscar('${p.codigo} ${p.nombre}'),
+      ];
+    }
+    final lista = <Mercaderia>[
+      for (var i = 0; i < productos.length; i++)
+        if (_pasaFiltro(estado, productos[i]) &&
+            coincide(_claves[i], _palabras))
+          productos[i],
+    ];
+    _ultimo = (productos, kardex, _palabras, _filtroEstado, lista);
+    return lista;
   }
+
+  static const _filtros = [
+    'Todos',
+    'Activos',
+    'Inactivos',
+    _porReponer,
+    _sinStock,
+  ];
+  static const _porReponer = 'Por reponer';
+  static const _sinStock = 'Sin stock';
+
+  /// «Por reponer» y «Sin stock» miran sólo los activos, como el aviso del
+  /// encabezado: un producto que ya no se vende no se repone.
+  bool _pasaFiltro(EstadoCaja estado, Mercaderia p) => switch (_filtroEstado) {
+    'Activos' => p.activo,
+    'Inactivos' => !p.activo,
+    _porReponer => estado.porReponer(p.id),
+    _sinStock => p.activo && estado.kardex.saldo(p.id).cantidad <= 0,
+    _ => true,
+  };
 
   @override
   Widget build(BuildContext context) {
     final estado = context.watch<EstadoCaja>();
-    final productos = _filtrados(estado.productos);
+    final productos = _filtrados(estado);
     final valorTotal = estado.kardex.valorTotal();
     final alertas = estado.alertasInventario;
+    final sinStock = alertas.where((a) => a.cantidad <= 0).length;
     final ancho = MediaQuery.sizeOf(context).width;
     final escritorio = ancho >= 760;
 
+    final cabecera = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, medidas) {
+              final compacto = medidas.maxWidth < 900;
+              final acciones = Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: compacto ? WrapAlignment.start : WrapAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _registrarCompra,
+                    icon: const Icon(
+                      Icons.add_shopping_cart_outlined,
+                      size: 17,
+                    ),
+                    label: const Text('Registrar compra'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _importar,
+                    icon: const Icon(Icons.upload_file_outlined, size: 17),
+                    label: const Text('Importar Excel'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _nuevoProducto,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Nuevo producto'),
+                  ),
+                ],
+              );
+              if (compacto) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Productos',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: Tokens.texto,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    acciones,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Productos',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: Tokens.texto,
+                      ),
+                    ),
+                  ),
+                  acciones,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          _ResumenInventario(
+            valorCentavos: valorTotal,
+            productos: estado.productos.length,
+            porReponer: alertas.length,
+          ),
+          const SizedBox(height: 14),
+          // Sólo el campo se redibuja con cada letra (para la ×); la
+          // lista espera a que termines de escribir.
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _buscar,
+            builder: (context, valor, _) => TextField(
+              controller: _buscar,
+              onChanged: _alEscribir,
+              decoration: InputDecoration(
+                hintText: 'Buscar por código o descripción',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: valor.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Limpiar búsqueda',
+                        onPressed: _limpiarBusqueda,
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                isDense: true,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final filtro in _filtros)
+                ChoiceChip(
+                  label: Text(switch (filtro) {
+                    _porReponer => '$filtro · ${alertas.length}',
+                    _sinStock => '$filtro · $sinStock',
+                    _ => filtro,
+                  }),
+                  // Elegido lleva el visto, como los demás: el chip
+                  // dibuja el visto encima del ícono y queda una mancha.
+                  avatar:
+                      (filtro == _porReponer || filtro == _sinStock) &&
+                          _filtroEstado != filtro
+                      ? Icon(
+                          filtro == _porReponer
+                              ? Icons.warning_amber_rounded
+                              : Icons.remove_shopping_cart_outlined,
+                          size: 16,
+                          color: Tokens.salio,
+                        )
+                      : null,
+                  selected: _filtroEstado == filtro,
+                  onSelected: (_) => setState(() => _filtroEstado = filtro),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final vacio = _VacioProductos(hayProductos: estado.productos.isNotEmpty);
+
+    // En el celular la cabecera ocupa casi toda la pantalla: ahí se
+    // desliza junto con la lista en vez de quedarse fija encima.
+    if (!escritorio) {
+      return CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(child: cabecera),
+          const SliverToBoxAdapter(
+            child: Divider(height: 1, color: Tokens.borde),
+          ),
+          if (productos.isEmpty)
+            SliverFillRemaining(hasScrollBody: false, child: vacio)
+          else
+            _ListaProductos(
+              productos: productos,
+              estado: estado,
+              onEditar: _editar,
+              onInventario: _inventarioInicial,
+              onCambiarEstado: _cambiarEstado,
+            ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LayoutBuilder(
-                builder: (context, medidas) {
-                  final compacto = medidas.maxWidth < 900;
-                  final acciones = Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: compacto
-                        ? WrapAlignment.start
-                        : WrapAlignment.end,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _registrarCompra,
-                        icon: const Icon(
-                          Icons.add_shopping_cart_outlined,
-                          size: 17,
-                        ),
-                        label: const Text('Registrar compra'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: _importar,
-                        icon: const Icon(Icons.upload_file_outlined, size: 17),
-                        label: const Text('Importar Excel'),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _nuevoProducto,
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Nuevo producto'),
-                      ),
-                    ],
-                  );
-                  if (compacto) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Productos',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                            color: Tokens.texto,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        acciones,
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Productos',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                            color: Tokens.texto,
-                          ),
-                        ),
-                      ),
-                      acciones,
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 14),
-              _ResumenInventario(
-                valorCentavos: valorTotal,
-                productos: estado.productos.length,
-                porReponer: alertas.length,
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _buscar,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: 'Buscar por código o descripción',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _buscar.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Limpiar búsqueda',
-                          onPressed: () {
-                            _buscar.clear();
-                            setState(() {});
-                          },
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 7,
-                children: [
-                  for (final filtro in ['Todos', 'Activos', 'Inactivos'])
-                    ChoiceChip(
-                      label: Text(filtro),
-                      selected: _filtroEstado == filtro,
-                      onSelected: (_) => setState(() => _filtroEstado = filtro),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        cabecera,
         const Divider(height: 1, color: Tokens.borde),
         Expanded(
           child: productos.isEmpty
-              ? _VacioProductos(hayProductos: estado.productos.isNotEmpty)
-              : escritorio
-              ? _TablaProductos(
-                  productos: productos,
-                  estado: estado,
-                  onEditar: _editar,
-                  onInventario: _inventarioInicial,
-                  onCambiarEstado: _cambiarEstado,
-                )
-              : _ListaProductos(
+              ? vacio
+              : _TablaProductos(
                   productos: productos,
                   estado: estado,
                   onEditar: _editar,
@@ -382,7 +485,9 @@ class _DatoResumen extends StatelessWidget {
   }
 }
 
-class _TablaProductos extends StatelessWidget {
+/// La tabla del escritorio. Es una lista perezosa: con 10,000 productos
+/// dibuja sólo las filas que se ven, no las 10,000.
+class _TablaProductos extends StatefulWidget {
   const _TablaProductos({
     required this.productos,
     required this.estado,
@@ -397,87 +502,311 @@ class _TablaProductos extends StatelessWidget {
   final ValueChanged<Mercaderia> onInventario;
   final ValueChanged<Mercaderia> onCambiarEstado;
 
+  /// Código, producto, unidad, stock, costo promedio, valor, estado y
+  /// acciones. El producto se queda con el ancho que sobre.
+  static const anchos = <double>[88, 200, 64, 100, 124, 124, 92, 52];
+  static final minimo = anchos.fold<double>(0, (t, a) => t + a);
+  static const alto = 52.0;
+  static const margen = 12.0;
+
+  @override
+  State<_TablaProductos> createState() => _TablaProductosState();
+}
+
+class _TablaProductosState extends State<_TablaProductos> {
+  final _vertical = ScrollController();
+  final _horizontal = ScrollController();
+
+  @override
+  void dispose() {
+    _vertical.dispose();
+    _horizontal.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scrollbar(
-      thumbVisibility: true,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
-        // Con pantalla completa sobra ancho: la tabla lo llena repartiéndolo
-        // entre las columnas. Si falta, se desliza a los lados.
-        child: LayoutBuilder(
-          builder: (context, medidas) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: medidas.maxWidth),
-              child: DataTable(
-                columnSpacing: 22,
-                headingRowHeight: 44,
-                dataRowMinHeight: 58,
-                dataRowMaxHeight: 68,
-                columns: const [
-                  DataColumn(label: Text('Código')),
-                  DataColumn(label: Text('Producto')),
-                  DataColumn(label: Text('Unidad')),
-                  DataColumn(label: Text('Stock'), numeric: true),
-                  DataColumn(label: Text('Costo promedio'), numeric: true),
-                  DataColumn(label: Text('Valor'), numeric: true),
-                  DataColumn(label: Text('Estado')),
-                  DataColumn(label: Text('Acciones')),
-                ],
-                rows: [
-                  for (final producto in productos) _fila(context, producto),
-                ],
+    return LayoutBuilder(
+      builder: (context, medidas) {
+        final disponible = medidas.maxWidth - _TablaProductos.margen * 2;
+        final cabe = disponible >= _TablaProductos.minimo;
+        final ancho = cabe ? disponible : _TablaProductos.minimo;
+        final anchos = [..._TablaProductos.anchos];
+        anchos[1] += ancho - _TablaProductos.minimo;
+        final kardex = widget.estado.kardex;
+        final tabla = SizedBox(
+          width: ancho,
+          child: Column(
+            children: [
+              _CabeceraProductos(anchos: anchos),
+              Expanded(
+                child: Scrollbar(
+                  controller: _vertical,
+                  thumbVisibility: true,
+                  child: ListView.builder(
+                    controller: _vertical,
+                    padding: const EdgeInsets.only(bottom: 20),
+                    itemExtent: _TablaProductos.alto,
+                    itemCount: widget.productos.length,
+                    itemBuilder: (context, i) {
+                      final producto = widget.productos[i];
+                      return _FilaProducto(
+                        producto: producto,
+                        saldo: kardex.saldo(producto.id),
+                        porReponer: widget.estado.porReponer(producto.id),
+                        anchos: anchos,
+                        tieneMovimientos: widget.estado.tieneMovimientosAlmacen(
+                          producto.id,
+                        ),
+                        onEditar: () => widget.onEditar(producto),
+                        onInventario: () => widget.onInventario(producto),
+                        onCambiarEstado: () => widget.onCambiarEstado(producto),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: _TablaProductos.margen,
+          ),
+          child: cabe
+              ? tabla
+              : Scrollbar(
+                  controller: _horizontal,
+                  child: SingleChildScrollView(
+                    controller: _horizontal,
+                    scrollDirection: Axis.horizontal,
+                    child: tabla,
+                  ),
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _CabeceraProductos extends StatelessWidget {
+  const _CabeceraProductos({required this.anchos});
+
+  final List<double> anchos;
+
+  static const _titulos = [
+    'Código',
+    'Producto',
+    'Unidad',
+    'Stock',
+    'Costo promedio',
+    'Valor',
+    'Estado',
+    '',
+  ];
+  static const _derecha = {3, 4, 5};
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 42,
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Tokens.bordeFuerte)),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < _titulos.length; i++)
+            _Celda(
+              ancho: anchos[i],
+              derecha: _derecha.contains(i),
+              child: Text(
+                _titulos[i],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Tokens.texto2,
+                ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilaProducto extends StatelessWidget {
+  const _FilaProducto({
+    required this.producto,
+    required this.saldo,
+    required this.porReponer,
+    required this.anchos,
+    required this.tieneMovimientos,
+    required this.onEditar,
+    required this.onInventario,
+    required this.onCambiarEstado,
+  });
+
+  final Mercaderia producto;
+  final SaldoAlmacen saldo;
+  final bool porReponer;
+  final List<double> anchos;
+  final bool tieneMovimientos;
+  final VoidCallback onEditar;
+  final VoidCallback onInventario;
+  final VoidCallback onCambiarEstado;
+
+  static const _numeros = TextStyle(
+    fontSize: 13,
+    color: Tokens.texto,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final bajo = porReponer;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onEditar,
+        child: Container(
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: Tokens.borde)),
+          ),
+          child: Row(
+            children: [
+              _Celda(
+                ancho: anchos[0],
+                child: Text(
+                  producto.codigo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Tokens.texto2,
+                  ),
+                ),
+              ),
+              _Celda(
+                ancho: anchos[1],
+                child: Text(
+                  producto.nombre,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Tokens.texto,
+                  ),
+                ),
+              ),
+              _Celda(
+                ancho: anchos[2],
+                child: Text(
+                  producto.abreviaturaUnidad,
+                  style: const TextStyle(fontSize: 12.5, color: Tokens.texto2),
+                ),
+              ),
+              _Celda(
+                ancho: anchos[3],
+                derecha: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (bajo) ...[
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 15,
+                        color: Tokens.salio,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(
+                      child: Text(
+                        Cantidad.texto(saldo.cantidad),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _numeros.copyWith(
+                          color: bajo ? Tokens.salio : Tokens.texto,
+                          fontWeight: bajo ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _Celda(
+                ancho: anchos[4],
+                derecha: true,
+                child: Text(
+                  Formato.soles(saldo.costoUnitario),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _numeros,
+                ),
+              ),
+              _Celda(
+                ancho: anchos[5],
+                derecha: true,
+                child: Text(
+                  Formato.soles(saldo.costo / 100),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _numeros.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              _Celda(
+                ancho: anchos[6],
+                child: _EstadoProducto(activo: producto.activo),
+              ),
+              SizedBox(
+                width: anchos[7],
+                child: _AccionesProducto(
+                  producto: producto,
+                  tieneMovimientos: tieneMovimientos,
+                  onEditar: onEditar,
+                  onInventario: onInventario,
+                  onCambiarEstado: onCambiarEstado,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
 
-  DataRow _fila(BuildContext context, Mercaderia producto) {
-    final saldo = estado.kardex.saldo(producto.id);
-    final bajo = saldo.cantidad <= producto.stockMinimo;
-    final costo = saldo.costoUnitario;
-    final valor = saldo.costo;
-    final tieneMovimientos = estado.tieneMovimientosAlmacen(producto.id);
-    return DataRow(
-      cells: [
-        DataCell(Text(producto.codigo)),
-        DataCell(
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 190),
-            child: Text(producto.nombre, overflow: TextOverflow.ellipsis),
-          ),
+class _Celda extends StatelessWidget {
+  const _Celda({
+    required this.ancho,
+    required this.child,
+    this.derecha = false,
+  });
+
+  final double ancho;
+  final Widget child;
+  final bool derecha;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: ancho,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Align(
+          alignment: derecha ? Alignment.centerRight : Alignment.centerLeft,
+          child: child,
         ),
-        DataCell(Text(producto.abreviaturaUnidad)),
-        DataCell(
-          Text(
-            '${Cantidad.texto(saldo.cantidad)}${bajo ? '  !' : ''}',
-            style: TextStyle(
-              color: bajo ? Tokens.salio : Tokens.texto,
-              fontWeight: bajo ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
-        ),
-        DataCell(Text(Formato.soles(costo))),
-        DataCell(Text(Formato.soles(valor / 100))),
-        DataCell(_EstadoProducto(activo: producto.activo)),
-        DataCell(
-          _AccionesProducto(
-            producto: producto,
-            tieneMovimientos: tieneMovimientos,
-            onEditar: () => onEditar(producto),
-            onInventario: () => onInventario(producto),
-            onCambiarEstado: () => onCambiarEstado(producto),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
 
+/// Las tarjetas del celular. Es un sliver: se desliza junto con la
+/// cabecera de la sección y sólo arma las tarjetas que se ven.
 class _ListaProductos extends StatelessWidget {
   const _ListaProductos({
     required this.productos,
@@ -495,107 +824,107 @@ class _ListaProductos extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView.separated(
+    return SliverPadding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-      itemCount: productos.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 9),
-      itemBuilder: (context, i) {
-        final producto = productos[i];
-        final saldo = estado.kardex.saldo(producto.id);
-        final bajo = saldo.cantidad <= producto.stockMinimo;
-        final tieneMovimientos = estado.lineasAlmacen.any(
-          (l) => l.mercaderiaId == producto.id,
-        );
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Tokens.superficie,
-            borderRadius: BorderRadius.circular(Tokens.radioGrande),
-            border: Border.all(color: Tokens.borde),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          producto.nombre,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: Tokens.texto,
+      sliver: SliverList.separated(
+        itemCount: productos.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 9),
+        itemBuilder: (context, i) {
+          final producto = productos[i];
+          final saldo = estado.kardex.saldo(producto.id);
+          final bajo = estado.porReponer(producto.id);
+          final tieneMovimientos = estado.tieneMovimientosAlmacen(producto.id);
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Tokens.superficie,
+              borderRadius: BorderRadius.circular(Tokens.radioGrande),
+              border: Border.all(color: Tokens.borde),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            producto.nombre,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Tokens.texto,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${producto.codigo} · ${producto.abreviaturaUnidad}',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: Tokens.texto2,
+                          const SizedBox(height: 3),
+                          Text(
+                            '${producto.codigo} · ${producto.abreviaturaUnidad}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Tokens.texto2,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    ),
+                    _EstadoProducto(activo: producto.activo),
+                    _AccionesProducto(
+                      producto: producto,
+                      tieneMovimientos: tieneMovimientos,
+                      onEditar: () => onEditar(producto),
+                      onInventario: () => onInventario(producto),
+                      onCambiarEstado: () => onCambiarEstado(producto),
+                    ),
+                  ],
+                ),
+                const Divider(height: 20, color: Tokens.borde),
+                Wrap(
+                  spacing: 18,
+                  runSpacing: 10,
+                  children: [
+                    _DatoProducto(
+                      titulo: 'Stock',
+                      valor:
+                          '${Cantidad.texto(saldo.cantidad)} ${producto.abreviaturaUnidad}',
+                      advertencia: bajo,
+                    ),
+                    _DatoProducto(
+                      titulo: 'Costo promedio',
+                      valor: Formato.soles(saldo.costoUnitario),
+                    ),
+                    _DatoProducto(
+                      titulo: 'Valor',
+                      valor: Formato.soles(saldo.costo / 100),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => onInventario(producto),
+                    icon: Icon(
+                      tieneMovimientos
+                          ? Icons.edit_note_rounded
+                          : Icons.playlist_add_rounded,
+                      size: 18,
+                    ),
+                    label: Text(
+                      tieneMovimientos
+                          ? 'Corregir inventario'
+                          : 'Inventario inicial',
                     ),
                   ),
-                  _EstadoProducto(activo: producto.activo),
-                  _AccionesProducto(
-                    producto: producto,
-                    tieneMovimientos: tieneMovimientos,
-                    onEditar: () => onEditar(producto),
-                    onInventario: () => onInventario(producto),
-                    onCambiarEstado: () => onCambiarEstado(producto),
-                  ),
-                ],
-              ),
-              const Divider(height: 20, color: Tokens.borde),
-              Wrap(
-                spacing: 18,
-                runSpacing: 10,
-                children: [
-                  _DatoProducto(
-                    titulo: 'Stock',
-                    valor:
-                        '${Cantidad.texto(saldo.cantidad)} ${producto.abreviaturaUnidad}',
-                    advertencia: bajo,
-                  ),
-                  _DatoProducto(
-                    titulo: 'Costo promedio',
-                    valor: Formato.soles(saldo.costoUnitario),
-                  ),
-                  _DatoProducto(
-                    titulo: 'Valor',
-                    valor: Formato.soles(saldo.costo / 100),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => onInventario(producto),
-                  icon: Icon(
-                    tieneMovimientos
-                        ? Icons.edit_note_rounded
-                        : Icons.playlist_add_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    tieneMovimientos
-                        ? 'Corregir inventario'
-                        : 'Inventario inicial',
-                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -111,7 +111,7 @@ void main() {
 
       await tester.tap(find.text('Producto'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('P001 · Arroz').last);
+      await tester.tap(find.text('Arroz').last);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextField, 'Cantidad (und)'),

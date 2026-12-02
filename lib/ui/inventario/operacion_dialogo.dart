@@ -7,6 +7,7 @@ import '../../core/tema.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/mercaderia.dart';
 import '../../estado/estado_caja.dart';
+import '../widgets/selector_producto.dart';
 
 /// Registra una merma o un desmedro usando las reglas y el costo del kardex.
 class OperacionDialogo extends StatefulWidget {
@@ -178,28 +179,17 @@ class _OperacionDialogoState extends State<OperacionDialogo> {
                         : (v) => setState(() => _operacion = v ?? _operacion),
                   ),
                   const SizedBox(height: 14),
-                  DropdownButtonFormField<String>(
-                    initialValue: _productoId,
-                    decoration: InputDecoration(
-                      labelText: 'Producto',
-                      errorText: _intento && seleccionado == null
-                          ? 'Elige un producto.'
-                          : null,
-                    ),
-                    items: productos
-                        .map(
-                          (p) => DropdownMenuItem(
-                            value: p.id,
-                            child: Text(
-                              '${p.codigo} · ${p.nombre}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: _guardando
-                        ? null
-                        : (v) => setState(() => _productoId = v),
+                  SelectorProducto(
+                    productos: productos,
+                    valor: _productoId,
+                    conCodigo: true,
+                    habilitado: !_guardando,
+                    error: _intento && seleccionado == null
+                        ? 'Elige un producto.'
+                        : null,
+                    detalle: (p) =>
+                        textoStock(p, context.read<EstadoCaja>().stockDe(p.id)),
+                    alElegir: (id) => setState(() => _productoId = id),
                   ),
                   if (seleccionado != null && saldo != null) ...[
                     const SizedBox(height: 6),

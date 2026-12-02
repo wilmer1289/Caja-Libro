@@ -22,6 +22,76 @@ import '../dominio/libro_diario.dart';
 import '../dominio/resumen.dart';
 import '../dominio/reglas_mercaderia.dart';
 
+/// Lo que sale de las líneas del almacén: las que cuentan, el kardex y los
+/// índices por producto y por movimiento.
+///
+/// Se arma una sola vez y se reutiliza hasta que cambia alguna de las dos
+/// listas de donde sale. El estado nunca las modifica en el lugar: cada
+/// cambio pone una lista nueva, así que basta mirar si sigue siendo la misma
+/// lista para saber si lo guardado vale. Cada parte se calcula recién cuando
+/// alguien la pide.
+class _DatosAlmacen {
+  _DatosAlmacen(this.lineas, this.movimientos);
+
+  /// Todas las líneas leídas de la base, también las de un movimiento borrado.
+  final List<LineaAlmacen> lineas;
+  final List<Movimiento> movimientos;
+
+  late final List<LineaAlmacen> vigentes = () {
+    final ids = {for (final m in movimientos) m.id};
+    return List<LineaAlmacen>.unmodifiable(
+      lineas.where(
+        (l) => l.movimientoId == null || ids.contains(l.movimientoId),
+      ),
+    );
+  }();
+
+  late final Kardex kardex = Kardex.de(vigentes);
+
+  /// Las líneas que cuentan de cada producto, en el orden del kardex.
+  late final Map<String, List<LineaAlmacen>> vigentesPorProducto = () {
+    final mapa = <String, List<LineaAlmacen>>{};
+    for (final l in vigentes) {
+      mapa.putIfAbsent(l.mercaderiaId, () => []).add(l);
+    }
+    return mapa;
+  }();
+
+  late final Map<String, List<LineaAlmacen>> porMovimiento = () {
+    final mapa = <String, List<LineaAlmacen>>{};
+    for (final l in lineas) {
+      final id = l.movimientoId;
+      if (id != null) mapa.putIfAbsent(id, () => []).add(l);
+    }
+    return mapa;
+  }();
+
+  /// Los productos que pasaron alguna vez por el almacén.
+  late final Set<String> conHistorial = {
+    for (final l in lineas) l.mercaderiaId,
+  };
+
+  List<LineaAlmacen> de(String mercaderiaId) =>
+      vigentesPorProducto[mercaderiaId] ?? const [];
+}
+
+/// El catálogo ordenado y por id, guardado igual que [_DatosAlmacen]: hasta
+/// que cambia la lista de productos.
+class _Catalogo {
+  _Catalogo(this.mercaderias);
+  final List<Mercaderia> mercaderias;
+
+  late final List<Mercaderia> porCodigo = List.unmodifiable(
+    List.of(mercaderias)..sort((a, b) => a.codigo.compareTo(b.codigo)),
+  );
+  late final List<Mercaderia> activos = List.unmodifiable(
+    porCodigo.where((m) => m.activo),
+  );
+  late final Map<String, Mercaderia> porId = {
+    for (final m in mercaderias) m.id: m,
+  };
+}
+
 /// El estado de la app: qué mostrar en cada momento.
 ///
 /// Mantiene la lista completa en memoria y deriva de ahí saldos, filtros y
@@ -32,8 +102,43 @@ class EstadoCaja extends ChangeNotifier {
 
   /// Otra fuente de líneas, para las pruebas del kardex. Sin ella, el
   /// kardex sale de las líneas que guarda la base v9 ([lineasAlmacen]).
+  ///
+  /// Esas pruebas cambian su lista en el lugar, así que con ella no se
+  /// guarda nada: el kardex se arma de nuevo cada vez.
   final List<LineaAlmacen> Function()? leerLineasAlmacen;
-  Kardex get kardex => Kardex.de(leerLineasAlmacen?.call() ?? lineasAlmacen);
+
+  /// El kardex de todo el almacén. Se arma una vez y vale hasta que se
+  /// registra algo: pedirlo muchas veces (una por fila de una tabla) no
+  /// cuesta nada.
+  Kardex get kardex {
+    final otra = leerLineasAlmacen;
+    if (otra != null) return Kardex.de(otra());
+    return _almacen.kardex;
+  }
+
+  /// El kardex de las líneas que guarda la base, sin la fuente de las
+  /// pruebas. Es el que usa el registro para el costo de una venta.
+  Kardex get kardexDelAlmacen => _almacen.kardex;
+
+  _DatosAlmacen? _datosAlmacen;
+  _DatosAlmacen get _almacen {
+    final guardado = _datosAlmacen;
+    if (guardado != null &&
+        identical(guardado.lineas, _lineas) &&
+        identical(guardado.movimientos, _movimientos)) {
+      return guardado;
+    }
+    return _datosAlmacen = _DatosAlmacen(_lineas, _movimientos);
+  }
+
+  _Catalogo? _datosCatalogo;
+  _Catalogo get _catalogo {
+    final guardado = _datosCatalogo;
+    if (guardado != null && identical(guardado.mercaderias, _mercaderias)) {
+      return guardado;
+    }
+    return _datosCatalogo = _Catalogo(_mercaderias);
+  }
 
   final RepositorioMovimientos _repo;
 
@@ -74,41 +179,61 @@ class EstadoCaja extends ChangeNotifier {
   List<Mercaderia> get mercaderias => List.unmodifiable(_mercaderias);
 
   /// Los productos por código, como en el catálogo.
-  List<Mercaderia> get productos =>
-      List.of(_mercaderias)..sort((a, b) => a.codigo.compareTo(b.codigo));
+  List<Mercaderia> get productos => _catalogo.porCodigo;
 
   /// Los que se pueden elegir al registrar.
-  List<Mercaderia> get productosActivos =>
-      productos.where((m) => m.activo).toList();
+  List<Mercaderia> get productosActivos => _catalogo.activos;
 
-  /// Productos activos que llegaron al stock mínimo o quedaron por debajo.
-  /// La misma lista alimenta el contador del encabezado y la tarjeta del resumen.
-  List<AlertaStock> get alertasInventario => kardex.alertas(
-    productosActivos,
-    minimos: {for (final p in productosActivos) p.id: p.stockMinimo},
-  );
-
-  Mercaderia? producto(String id) {
-    for (final m in _mercaderias) {
-      if (m.id == id) return m;
+  /// Productos activos por reponer: sin stock, o con el 20 % o menos de las
+  /// unidades con que se registraron (ver [AlertaStock.porReponer]). La
+  /// misma lista alimenta el contador del encabezado, la tarjeta del
+  /// resumen y los filtros de Productos.
+  List<AlertaStock> get alertasInventario {
+    if (leerLineasAlmacen != null) return _armarAlertas(kardex);
+    final almacen = _almacen;
+    final catalogo = _catalogo;
+    final guardadas = _alertas;
+    if (guardadas != null &&
+        identical(guardadas.$1, almacen) &&
+        identical(guardadas.$2, catalogo)) {
+      return guardadas.$3;
     }
-    return null;
+    final alertas = List<AlertaStock>.unmodifiable(
+      _armarAlertas(almacen.kardex),
+    );
+    _alertas = (almacen, catalogo, alertas);
+    return alertas;
   }
+
+  (_DatosAlmacen, _Catalogo, List<AlertaStock>)? _alertas;
+
+  List<AlertaStock> _armarAlertas(Kardex kardex) =>
+      kardex.alertas(productosActivos);
+
+  /// Si el producto está en [alertasInventario].
+  bool porReponer(String id) => _idsPorReponer.contains(id);
+
+  (List<AlertaStock>, Set<String>)? _idsAlertas;
+  Set<String> get _idsPorReponer {
+    final alertas = alertasInventario;
+    final guardado = _idsAlertas;
+    if (guardado != null && identical(guardado.$1, alertas)) {
+      return guardado.$2;
+    }
+    final ids = {for (final a in alertas) a.producto.id};
+    _idsAlertas = (alertas, ids);
+    return ids;
+  }
+
+  Mercaderia? producto(String id) => _catalogo.porId[id];
 
   /// Las líneas del almacén que cuentan, en el orden del kardex. Con esto el
   /// kardex (P1) calcula costos y saldos: `Kardex.de(lineasAlmacen)`.
-  List<LineaAlmacen> get lineasAlmacen {
-    final vigentes = {for (final m in _movimientos) m.id};
-    return List.unmodifiable(
-      _lineas.where(
-        (l) => l.movimientoId == null || vigentes.contains(l.movimientoId),
-      ),
-    );
-  }
+  List<LineaAlmacen> get lineasAlmacen => _almacen.vigentes;
 
   /// Las líneas de una compra o una venta que cuentan.
   List<LineaAlmacen> lineasDe(String movimientoId) =>
-      _lineas.where((l) => l.movimientoId == movimientoId).toList();
+      List.of(_almacen.porMovimiento[movimientoId] ?? const []);
 
   /// Las líneas de cualquier movimiento, también de uno anulado (salen
   /// marcadas como anuladas). Para mostrar su detalle.
@@ -120,20 +245,20 @@ class EstadoCaja extends ChangeNotifier {
   /// lo avisa.
   DateTime? ultimaFechaDe(String mercaderiaId, {String? excluirId}) =>
       StockAlmacen.ultimaFecha(
-        lineasAlmacen.where(
-          (l) => excluirId == null || l.movimientoId != excluirId,
-        ),
+        _almacen
+            .de(mercaderiaId)
+            .where((l) => excluirId == null || l.movimientoId != excluirId),
         mercaderiaId,
       );
 
   /// Cuánto hay de un producto, en milésimas, al cierre de `al` o hoy.
   int stockDe(String mercaderiaId, {DateTime? al}) =>
-      StockAlmacen.saldo(lineasAlmacen, mercaderiaId, al: al);
+      StockAlmacen.saldo(_almacen.de(mercaderiaId), mercaderiaId, al: al);
 
   /// Indica si existe historial de almacén para el producto, incluso si una
   /// compra o venta relacionada fue anulada. El saldo inicial no se repite.
   bool tieneMovimientosAlmacen(String mercaderiaId) =>
-      _lineas.any((l) => l.mercaderiaId == mercaderiaId);
+      _almacen.conHistorial.contains(mercaderiaId);
 
   /// Cuánto puede salir el día `fecha` sin dejar nada en negativo después.
   /// Es lo que el registro muestra como "disponible" al vender.
@@ -142,9 +267,9 @@ class EstadoCaja extends ChangeNotifier {
     DateTime? fecha,
     String? excluirId,
   }) => StockAlmacen.disponible(
-    lineasAlmacen.where(
-      (l) => excluirId == null || l.movimientoId != excluirId,
-    ),
+    _almacen
+        .de(mercaderiaId)
+        .where((l) => excluirId == null || l.movimientoId != excluirId),
     mercaderiaId,
     fecha ?? DateTime.now(),
   );
@@ -168,6 +293,8 @@ class EstadoCaja extends ChangeNotifier {
     String? unidadCompra,
     int? factorCompra,
     String? unidadFactura,
+    String tipoOtro = '',
+    String unidadOtra = '',
   }) async {
     final guardado = await _repo.guardarProducto(
       id: id,
@@ -181,10 +308,19 @@ class EstadoCaja extends ChangeNotifier {
       unidadCompra: unidadCompra,
       factorCompra: factorCompra,
       unidadFactura: unidadFactura,
+      tipoOtro: tipoOtro,
+      unidadOtra: unidadOtra,
     );
     _ponerProducto(guardado);
     return guardado;
   }
+
+  /// Un producto nuevo con lo que ya hay de él: el producto y su saldo
+  /// inicial entran juntos o no entra ninguno.
+  Future<Mercaderia> crearProducto(
+    ProductoPorImportar producto, {
+    DateTime? fecha,
+  }) async => (await importarProductos([producto], fecha: fecha)).single;
 
   void _ponerProducto(Mercaderia producto) {
     _mercaderias = [
@@ -231,6 +367,28 @@ class EstadoCaja extends ChangeNotifier {
     return linea;
   }
 
+  /// Muchos productos de una vez, con su inventario inicial: el Excel. El
+  /// catálogo y el kardex se releen una sola vez, al final, y la pantalla se
+  /// redibuja una vez.
+  Future<List<Mercaderia>> importarProductos(
+    List<ProductoPorImportar> filas, {
+    DateTime? fecha,
+    void Function(int hechos, int total)? alAvanzar,
+  }) async {
+    final guardados = await _repo.importarProductos(
+      filas,
+      fecha: fecha ?? DateTime.now(),
+      registradoPor: usuario,
+      alAvanzar: alAvanzar,
+    );
+    if (guardados.isEmpty) return guardados;
+    _mercaderias = await _repo.leerMercaderias();
+    _lineas = await _repo.leerLineasAlmacen();
+    _negocio = await _repo.leerNegocio();
+    notifyListeners();
+    return guardados;
+  }
+
   DatoMercaderia? leerMercaderia(Movimiento movimiento) {
     final lineas = lineasDe(movimiento.id);
     if (lineas.isNotEmpty) {
@@ -257,10 +415,7 @@ class EstadoCaja extends ChangeNotifier {
           ? const DatoMercaderia.servicio()
           : null;
     }
-    var nombre = movimiento.mercaderiaNombre;
-    for (final m in _mercaderias) {
-      if (m.id == id) nombre ??= m.nombre;
-    }
+    final nombre = movimiento.mercaderiaNombre ?? producto(id)?.nombre;
     return DatoMercaderia(
       id: id,
       nombre: nombre ?? id,
@@ -268,7 +423,39 @@ class EstadoCaja extends ChangeNotifier {
     );
   }
 
+  /// El inventario al cierre de un día. Se guarda por día (y por operación
+  /// que se deja fuera) mientras no cambien los datos: el campo del costo lo
+  /// pide con cada tecla.
   InventarioMercaderias inventarioHasta({DateTime? fecha, String? excluirId}) {
+    if (leerLineasAlmacen != null) {
+      return _armarInventario(fecha: fecha, excluirId: excluirId);
+    }
+    final corte = fecha ?? DateTime.now();
+    final hoy = DateTime.now();
+    final llave = (
+      DateTime(corte.year, corte.month, corte.day),
+      excluirId,
+      // Lo que ya pasó depende de hoy: mañana entra lo de mañana.
+      DateTime(hoy.year, hoy.month, hoy.day),
+    );
+    final datos = (_almacen, _catalogo, _negocio);
+    final guardados = _inventarios;
+    if (guardados == null ||
+        !identical(guardados.$1.$1, datos.$1) ||
+        !identical(guardados.$1.$2, datos.$2) ||
+        !identical(guardados.$1.$3, datos.$3)) {
+      _inventarios = (datos, {});
+    }
+    return _inventarios!.$2.putIfAbsent(
+      llave,
+      () => _armarInventario(fecha: fecha, excluirId: excluirId),
+    );
+  }
+
+  ((_DatosAlmacen, _Catalogo, Negocio), Map<Object, InventarioMercaderias>)?
+  _inventarios;
+
+  InventarioMercaderias _armarInventario({DateTime? fecha, String? excluirId}) {
     final corte = fecha ?? DateTime.now();
     final fin = DateTime(corte.year, corte.month, corte.day + 1);
     final fuente = leerLineasAlmacen?.call() ?? lineasAlmacen;

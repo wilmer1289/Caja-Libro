@@ -492,6 +492,57 @@ class LineaIgv extends StatelessWidget {
   }
 }
 
+/// El interruptor «La factura trae IGV» de lo que sale. Apagado, el monto
+/// entero es el gasto o el costo; encendido, se separa el 18 % como IGV.
+class InterruptorIgv extends StatelessWidget {
+  const InterruptorIgv({
+    required this.valor,
+    required this.onCambiar,
+    required this.detalle,
+    super.key,
+  });
+
+  final bool valor;
+  final ValueChanged<bool> onCambiar;
+
+  /// Qué pasa con el monto en el estado actual.
+  final String detalle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Tokens.fondo,
+      borderRadius: BorderRadius.circular(Tokens.radio),
+      child: SwitchListTile(
+        value: valor,
+        onChanged: onCambiar,
+        dense: true,
+        contentPadding: const EdgeInsets.only(left: 12, right: 8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Tokens.radio),
+        ),
+        secondary: const Icon(
+          Icons.receipt_long_outlined,
+          size: 20,
+          color: Tokens.texto2,
+        ),
+        title: const Text(
+          'La factura trae IGV',
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            color: Tokens.texto,
+          ),
+        ),
+        subtitle: Text(
+          detalle,
+          style: const TextStyle(fontSize: 12, color: Tokens.texto2),
+        ),
+      ),
+    );
+  }
+}
+
 /// La sección plegada con los datos que piden los formatos oficiales.
 class MasDatosRegistro extends StatelessWidget {
   const MasDatosRegistro({

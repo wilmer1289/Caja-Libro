@@ -29,6 +29,10 @@ class Formato {
   /// "S/" en cada celda sólo ensucia.
   static String monto(num valor) => _numero.format(valor);
 
+  /// Un conteo con su coma de miles: "10,000".
+  static String entero(int valor) => _entero.format(valor);
+  static final _entero = NumberFormat('#,##0', 'en_US');
+
   static String fecha(DateTime d) => _dia.format(d);
   static String fechaCorta(DateTime d) => _diaCorto.format(d);
 

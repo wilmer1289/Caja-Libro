@@ -14,6 +14,7 @@ import '../../dominio/kardex.dart';
 import '../../dominio/mercaderia.dart';
 import '../../dominio/registro_inventario.dart';
 import '../../estado/estado_caja.dart';
+import '../widgets/selector_producto.dart';
 import 'entender_kardex.dart';
 
 /// La sección Kardex del inventario: el Formato 13.1 de un producto en un
@@ -299,24 +300,12 @@ class _KardexPestanaState extends State<KardexPestana> {
             children: [
               Expanded(
                 flex: 3,
-                child: DropdownButtonFormField<String>(
-                  initialValue: producto.id,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Producto',
-                    isDense: true,
-                  ),
-                  items: [
-                    for (final p in productos)
-                      DropdownMenuItem(
-                        value: p.id,
-                        child: Text(
-                          '${p.codigo} · ${p.nombre}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (id) => setState(() {
+                child: SelectorProducto(
+                  productos: productos,
+                  valor: producto.id,
+                  conCodigo: true,
+                  detalle: (p) => textoStock(p, estado.stockDe(p.id)),
+                  alElegir: (id) => setState(() {
                     _productoId = id;
                     _mesElegido = false;
                   }),
@@ -545,21 +534,76 @@ class _TablaKardex extends StatelessWidget {
   final bool entender;
   final ValueChanged<int> onEntender;
 
-  static const _fijas = [96.0, 44.0, 56.0, 72.0, 52.0];
-  static const _numerica = 94.0;
-  static double get _ancho => _fijas.fold(0.0, (t, a) => t + a) + _numerica * 9;
+  static const _titulos = [
+    'Fecha',
+    'Tipo',
+    'Serie',
+    'Número',
+    'Op.',
+    'Cant.',
+    'C. unit.',
+    'Total',
+    'Cant.',
+    'C. unit.',
+    'Total',
+    'Cant.',
+    'C. unit.',
+    'Total',
+  ];
+
+  /// El margen de cada lado dentro de una celda.
+  static const _relleno = 8.0;
+
+  /// Lo justo de cada columna: lo que ocupa su texto más largo (el título,
+  /// una fila o el total) más su margen. Así la tabla entra completa en una
+  /// pantalla de 1280 (la de 1920 con el texto de Windows al 150 %), y sólo
+  /// se desliza a los lados si los montos son muy grandes.
+  List<double> _minimos(TextStyle base) {
+    final largos = List<String>.of(_titulos);
+    void mirar(List<String> celdas) {
+      for (var i = 0; i < celdas.length; i++) {
+        if (celdas[i].length > largos[i].length) largos[i] = celdas[i];
+      }
+    }
+
+    for (final f in registro.filas) {
+      mirar(_celdas(f));
+    }
+    mirar(_celdasTotal);
+    final estilo = base.merge(
+      const TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w800,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    );
+    return [
+      for (final texto in largos) _medir(texto, estilo) + _relleno * 2 + 6,
+    ];
+  }
+
+  static double _medir(String texto, TextStyle estilo) {
+    final pintor = TextPainter(
+      text: TextSpan(text: texto, style: estilo),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final ancho = pintor.width;
+    pintor.dispose();
+    return ancho.ceilToDouble();
+  }
 
   /// Los anchos de las 14 columnas. Si sobra espacio (el inventario ocupa
   /// toda la pantalla de la computadora), todas crecen parejo hasta llenar la
   /// tarjeta; si falta, quedan en su mínimo y la tabla se desliza.
-  static List<double> _anchosPara(double disponible) {
-    final total = disponible.isFinite && disponible > _ancho
+  static List<double> _anchosPara(double disponible, List<double> minimos) {
+    final minimo = minimos.fold(0.0, (t, a) => t + a);
+    final total = disponible.isFinite && disponible > minimo
         ? disponible
-        : _ancho;
-    final factor = total / _ancho;
+        : minimo;
+    final factor = total / minimo;
     final anchos = [
-      for (final a in _fijas) a * factor,
-      for (var i = 0; i < 8; i++) _numerica * factor,
+      for (var i = 0; i < minimos.length - 1; i++) minimos[i] * factor,
     ];
     // La última se queda con el resto, para que no sobre ni falte un pelo.
     return [...anchos, total - anchos.fold(0.0, (t, a) => t + a)];
@@ -574,6 +618,23 @@ class _TablaKardex extends StatelessWidget {
 
   /// De qué grupo es la columna: 0 documento, 1 entradas, 2 salidas, 3 saldo.
   static int _grupo(int columna) => columna < 5 ? 0 : 1 + (columna - 5) ~/ 3;
+
+  List<String> get _celdasTotal => [
+    '',
+    '',
+    '',
+    '',
+    'Total',
+    _cant(registro.entradasCantidad),
+    '',
+    _monto(registro.entradasCosto),
+    _cant(registro.salidasCantidad),
+    '',
+    _monto(registro.salidasCosto),
+    _cant(registro.saldoFinalCantidad),
+    '',
+    _monto(registro.saldoFinalCosto),
+  ];
 
   List<String> _celdas(FilaRegistro f) => [
     Formato.fecha(f.fecha),
@@ -609,7 +670,7 @@ class _TablaKardex extends StatelessWidget {
           for (var i = 0; i < celdas.length; i++)
             Container(
               width: anchos[i],
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: _relleno),
               alignment: i >= 5 ? Alignment.centerRight : Alignment.center,
               decoration: BoxDecoration(
                 border: Border(
@@ -665,22 +726,6 @@ class _TablaKardex extends StatelessWidget {
       ),
     );
 
-    const titulos = [
-      'Fecha',
-      'Tipo',
-      'Serie',
-      'Número',
-      'Op.',
-      'Cant.',
-      'C. unit.',
-      'Total',
-      'Cant.',
-      'C. unit.',
-      'Total',
-      'Cant.',
-      'C. unit.',
-      'Total',
-    ];
     double suma(int desde, int hasta) =>
         anchos.sublist(desde, hasta).fold(0.0, (t, a) => t + a);
     return Column(
@@ -695,15 +740,15 @@ class _TablaKardex extends StatelessWidget {
         ),
         Row(
           children: [
-            for (var i = 0; i < titulos.length; i++)
+            for (var i = 0; i < _titulos.length; i++)
               Container(
                 width: anchos[i],
                 height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.symmetric(horizontal: _relleno),
                 alignment: i >= 5 ? Alignment.centerRight : Alignment.center,
                 color: fondo(_grupo(i)),
                 child: Text(
-                  titulos[i],
+                  _titulos[i],
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
@@ -729,7 +774,12 @@ class _TablaKardex extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(Tokens.radio),
         child: LayoutBuilder(
-          builder: (context, medidas) => _tabla(_anchosPara(medidas.maxWidth)),
+          builder: (context, medidas) => _tabla(
+            _anchosPara(
+              medidas.maxWidth,
+              _minimos(DefaultTextStyle.of(context).style),
+            ),
+          ),
         ),
       ),
     );
@@ -743,22 +793,7 @@ class _TablaKardex extends StatelessWidget {
     };
 
     final total = _fila(
-      [
-        '',
-        '',
-        '',
-        '',
-        'Total',
-        _cant(registro.entradasCantidad),
-        '',
-        _monto(registro.entradasCosto),
-        _cant(registro.salidasCantidad),
-        '',
-        _monto(registro.salidasCosto),
-        _cant(registro.saldoFinalCantidad),
-        '',
-        _monto(registro.saldoFinalCosto),
-      ],
+      _celdasTotal,
       anchos: anchos,
       fondo: Tokens.escenario,
       alto: 42,

@@ -65,6 +65,32 @@ class RepositorioDemo extends RepositorioMovimientos {
   }
 
   @override
+  Future<void> insertarImportacion(
+    List<Mercaderia> productos,
+    List<LineaAlmacen> Function(int primerNumero) lineas, {
+    required DateTime creadoEn,
+    void Function(int hechos, int total)? alAvanzar,
+  }) async {
+    // La misma barrera que los índices únicos de SQLite, con conjuntos.
+    final nombres = {
+      for (final m in _mercaderias) Mercaderia.claveDe(m.nombre),
+    };
+    final codigos = {for (final m in _mercaderias) m.codigo};
+    for (final p in productos) {
+      if (!nombres.add(Mercaderia.claveDe(p.nombre))) {
+        throw ArgumentError('Ya existe una mercadería con ese nombre.');
+      }
+      if (!codigos.add(p.codigo)) {
+        throw ArgumentError('Ya hay un producto con el código ${p.codigo}.');
+      }
+    }
+    final nuevas = lineas(_proximoNumeroAlmacen);
+    _mercaderias.addAll(productos);
+    _lineas.addAll(nuevas);
+    alAvanzar?.call(productos.length, productos.length);
+  }
+
+  @override
   Future<void> actualizarProducto(Mercaderia producto) async {
     final i = _mercaderias.indexWhere((m) => m.id == producto.id);
     if (i == -1) throw ArgumentError('El producto no existe.');

@@ -37,7 +37,7 @@ class Encabezado extends StatelessWidget {
   /// Abre la ventana del inventario; en escritorio aparece junto al menú del negocio.
   final VoidCallback? onInventario;
 
-  /// Cantidad de productos que llegaron al stock mínimo.
+  /// Cantidad de productos por reponer (sin stock o al 20 % o menos).
   final int alertasInventario;
 
   /// Botones que van antes del usuario (registrar, sincronizar).
@@ -129,11 +129,13 @@ class Encabezado extends StatelessWidget {
           ),
           ...acciones,
           if (onInventario != null) ...[
+            SizedBox(width: compacto ? 4 : 10),
             _BotonInventario(
               alertas: alertasInventario,
               onPressed: onInventario!,
+              soloIcono: compacto,
+              bajo: estrecho,
             ),
-            SizedBox(width: compacto ? 2 : 6),
           ],
           SizedBox(width: compacto ? 4 : 12),
           _Usuario(
@@ -149,22 +151,34 @@ class Encabezado extends StatelessWidget {
   }
 }
 
+/// «Inventario» junto a Entró y Salió: ícono, nombre y, si hay productos
+/// por reponer, cuántos. En el celular queda sólo el ícono con su número.
 class _BotonInventario extends StatelessWidget {
   const _BotonInventario({
     required this.alertas,
     required this.onPressed,
+    this.soloIcono = false,
+    this.bajo = false,
   });
 
   final int alertas;
   final VoidCallback onPressed;
+  final bool soloIcono;
+
+  /// Del alto de los botones compactos de Entró y Salió.
+  final bool bajo;
+
+  String get _cuenta => alertas > 99 ? '99+' : '$alertas';
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: alertas == 0
-          ? 'Inventario'
-          : 'Inventario · $alertas producto(s) por reponer',
-      child: IconButton(
+    final aviso = alertas == 0
+        ? 'Inventario'
+        : 'Inventario · $alertas '
+              '${alertas == 1 ? 'producto' : 'productos'} por reponer';
+    if (soloIcono) {
+      return IconButton(
+        tooltip: aviso,
         onPressed: onPressed,
         style: IconButton.styleFrom(
           foregroundColor: Tokens.texto,
@@ -174,8 +188,61 @@ class _BotonInventario extends StatelessWidget {
         ),
         icon: Badge(
           isLabelVisible: alertas > 0,
-          label: Text(alertas > 99 ? '99+' : '$alertas'),
+          backgroundColor: Tokens.salio,
+          label: Text(_cuenta),
           child: const Icon(Icons.inventory_2_outlined, size: 20),
+        ),
+      );
+    }
+    return Tooltip(
+      message: aviso,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Tokens.texto,
+          backgroundColor: Tokens.superficie,
+          side: const BorderSide(color: Tokens.bordeFuerte),
+          minimumSize: Size(0, bajo ? 46 : 50),
+          padding: EdgeInsets.fromLTRB(bajo ? 14 : 18, 0, bajo ? 14 : 18, 0),
+          textStyle: const TextStyle(
+            fontFamily: Tokens.tipografia,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.inventory_2_outlined,
+              size: 19,
+              color: Tokens.marcaOscura,
+            ),
+            const SizedBox(width: 8),
+            const Text('Inventario'),
+            if (alertas > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                constraints: const BoxConstraints(minWidth: 22),
+                height: 22,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Tokens.salio,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Text(
+                  _cuenta,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

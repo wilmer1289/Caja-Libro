@@ -42,17 +42,25 @@ class ReglasMercaderia {
   }
 
   /// El siguiente código libre de la forma P001, P002…
-  static String codigoSugerido(Iterable<Mercaderia> existentes) {
+  static String codigoSugerido(Iterable<Mercaderia> existentes) =>
+      codigoNumero(siguienteNumero(existentes.map((m) => m.codigo)));
+
+  static final _codigoP = RegExp(r'^P(\d+)$');
+
+  /// El número que sigue al mayor de los códigos P001, P002… de `codigos`.
+  static int siguienteNumero(Iterable<String> codigos) {
     var mayor = 0;
-    for (final m in existentes) {
-      final numero = RegExp(r'^P(\d+)$').firstMatch(m.codigo)?.group(1);
-      if (numero != null) {
-        final n = int.parse(numero);
-        if (n > mayor) mayor = n;
-      }
+    for (final codigo in codigos) {
+      final digitos = _codigoP.firstMatch(codigo)?.group(1);
+      final n = digitos == null ? null : int.tryParse(digitos);
+      if (n != null && n > mayor) mayor = n;
     }
-    return 'P${(mayor + 1).toString().padLeft(3, '0')}';
+    return mayor + 1;
   }
+
+  /// 7 → P007.
+  static String codigoNumero(int numero) =>
+      'P${numero.toString().padLeft(3, '0')}';
 
   /// Revisa un producto antes de guardarlo y lo devuelve limpio.
   ///
@@ -83,6 +91,25 @@ class ReglasMercaderia {
     if (TablasSunat.unidad(producto.unidad) == null) {
       throw ArgumentError('Elige la unidad de medida de la Tabla 6.');
     }
+    final otroTipo = producto.tipoExistencia == TablasSunat.otraExistencia;
+    final otraUnidad = producto.unidad == TablasSunat.otraUnidad;
+    final tipoOtro = otroTipo
+        ? Mercaderia.limpiarNombre(producto.tipoOtro)
+        : '';
+    final unidadOtra = otraUnidad
+        ? Mercaderia.limpiarNombre(producto.unidadOtra)
+        : '';
+    if (otroTipo && tipoOtro.isEmpty) {
+      throw ArgumentError('Escribe qué tipo de existencia es (99 Otros).');
+    }
+    if (otraUnidad && unidadOtra.isEmpty) {
+      throw ArgumentError('Escribe cuál es la unidad de medida (99 Otros).');
+    }
+    if (tipoOtro.length > largoOtro || unidadOtra.length > largoOtro) {
+      throw ArgumentError(
+        'Lo que especificas en «99 Otros» va en $largoOtro caracteres o menos.',
+      );
+    }
     if (anterior != null &&
         conMovimientos &&
         anterior.unidad != producto.unidad) {
@@ -112,11 +139,16 @@ class ReglasMercaderia {
     return producto.copiarCon(
       nombre: nombre,
       codigo: codigo,
+      tipoOtro: tipoOtro,
+      unidadOtra: unidadOtra,
       unidadFactura: factura.isEmpty
           ? TablasSunat.unidadFacturaDe(producto.unidad)
           : factura,
     );
   }
+
+  /// Lo más largo que se escribe al especificar un «99 Otros».
+  static const largoOtro = 40;
 
   /// El factor más grande: un millón de unidades por unidad de compra.
   static const factorMaximo = 1000000 * Cantidad.escala;
@@ -141,9 +173,7 @@ class ReglasMercaderia {
     }
     final nombre = TablasSunat.unidad(unidad)!.abreviatura;
     if (factor <= 0 || factor > factorMaximo) {
-      throw ArgumentError(
-        'Escribe cuánto trae cada $nombre, mayor que cero.',
-      );
+      throw ArgumentError('Escribe cuánto trae cada $nombre, mayor que cero.');
     }
     if (producto.cantidadesEnteras && !Cantidad.esEntera(factor)) {
       throw ArgumentError(

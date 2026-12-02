@@ -31,13 +31,12 @@ void main() {
       expect(existente.aStock(Cantidad.de(10)), Cantidad.de(120));
     });
 
-
-    test('el Excel se previsualiza por filas y marca las unidades inválidas', () {
-      final archivo = Archive()
-        ..addFile(
-          ArchiveFile.string(
-            'xl/worksheets/sheet1.xml',
-            '''
+    test(
+      'el Excel se previsualiza por filas y marca las unidades inválidas',
+      () {
+        final archivo = Archive()
+          ..addFile(
+            ArchiveFile.string('xl/worksheets/sheet1.xml', '''
             <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
               <sheetData>
                 <row r="1">
@@ -63,22 +62,19 @@ void main() {
                 </row>
               </sheetData>
             </worksheet>
-            ''',
-          ),
-        );
-      final bytes = Uint8List.fromList(ZipEncoder().encode(archivo));
-      final filas = ImportadorProductosExcel.leer(bytes, const []);
+            '''),
+          );
+        final bytes = Uint8List.fromList(ZipEncoder().encode(archivo));
+        final filas = ImportadorProductosExcel.leer(bytes, const []);
 
-      expect(filas, hasLength(2));
-      expect(filas.first.valida, isTrue);
-      expect(filas.first.cantidad, Cantidad.de(10));
-      expect(filas.first.costoTotal, 2500);
-      expect(filas.last.valida, isFalse);
-      expect(
-        filas.last.errores.any((e) => e.contains('Tabla 6')),
-        isTrue,
-      );
-    });
+        expect(filas, hasLength(2));
+        expect(filas.first.valida, isTrue);
+        expect(filas.first.cantidad, Cantidad.de(10));
+        expect(filas.first.costoTotal, 2500);
+        expect(filas.last.valida, isFalse);
+        expect(filas.last.errores.any((e) => e.contains('Tabla 6')), isTrue);
+      },
+    );
 
     test('el valor y costo promedio salen del kardex y generan alertas', () {
       final producto = Mercaderia(
@@ -107,10 +103,22 @@ void main() {
       expect(saldo.costo, 10000);
       expect(saldo.costoUnitario, 10);
       expect(kardex.valorTotal(), 10000);
-      expect(
-        kardex.alertas([producto], minimos: {producto.id: producto.stockMinimo}),
-        hasLength(1),
-      );
+      // Entraron 10 con la primera compra: hay 10, no hace falta reponer.
+      expect(kardex.alertas([producto]), isEmpty);
+      final conMerma = Kardex.de([
+        compra,
+        LineaAlmacen(
+          id: 'merma-1',
+          mercaderiaId: producto.id,
+          fecha: DateTime(2026, 1, 3),
+          numero: 2,
+          operacion: OperacionAlmacen.merma,
+          entrada: false,
+          cantidad: Cantidad.de(8),
+        ),
+      ]);
+      expect(conMerma.baseDeReposicion(producto.id), Cantidad.de(10));
+      expect(conMerma.alertas([producto]).single.cantidad, Cantidad.de(2));
     });
 
     testWidgets('la ventana muestra las cuatro secciones y vuelve a Mi Caja', (

@@ -5,6 +5,7 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/igv.dart';
 import 'campo_cuenta.dart';
 import 'registro_componentes.dart';
 
@@ -19,6 +20,8 @@ class PasoDatos extends StatelessWidget {
     required this.monto,
     required this.centavos,
     required this.mostrarIgv,
+    this.traeIgv,
+    this.onTraeIgv,
     required this.errorMonto,
     required this.categoria,
     required this.categoriaId,
@@ -58,6 +61,11 @@ class PasoDatos extends StatelessWidget {
   final TextEditingController monto;
   final int? centavos;
   final bool mostrarIgv;
+
+  /// Si la factura de lo que sale trae IGV; null cuando no se pregunta
+  /// (lo que entra, o una categoría que no lleva IGV).
+  final bool? traeIgv;
+  final ValueChanged<bool>? onTraeIgv;
   final String? errorMonto;
   final Categoria? categoria;
   final String? categoriaId;
@@ -137,7 +145,19 @@ class PasoDatos extends StatelessWidget {
           ),
           onChanged: onMontoChanged,
         ),
-        if (mostrarIgv && centavos != null) ...[
+        if (traeIgv != null) ...[
+          const SizedBox(height: 10),
+          InterruptorIgv(
+            valor: traeIgv!,
+            onCambiar: onTraeIgv ?? (_) {},
+            detalle: !traeIgv!
+                ? 'Actívalo si el comprobante separa el IGV.'
+                : centavos == null
+                ? 'Se separa el 18 % del monto.'
+                : 'Incluye IGV '
+                      '${Formato.soles(Igv.desagregar(centavos!).igv / 100)}',
+          ),
+        ] else if (mostrarIgv && centavos != null) ...[
           const SizedBox(height: 10),
           LineaIgv(centavos: centavos!),
         ],

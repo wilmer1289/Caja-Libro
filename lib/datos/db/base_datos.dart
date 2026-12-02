@@ -93,6 +93,11 @@ class BaseDatos {
           await db.execute(paso);
         }
       }
+      if (desde < 10) {
+        for (final (tabla, columna, definicion) in Esquema.columnasV10) {
+          await _agregarSiFalta(db, tabla, columna, definicion);
+        }
+      }
     },
   );
 

@@ -336,7 +336,7 @@ class StockAlmacen {
   /// medianoche, y una venta así no puede quedar antes de la compra de esa
   /// misma mañana.
   static int comparar(LineaAlmacen a, LineaAlmacen b) {
-    final dia = _dia(a.fecha).compareTo(_dia(b.fecha));
+    final dia = claveDia(a.fecha).compareTo(claveDia(b.fecha));
     return dia != 0 ? dia : a.numero.compareTo(b.numero);
   }
 
@@ -349,11 +349,11 @@ class StockAlmacen {
     String mercaderiaId, {
     DateTime? al,
   }) {
-    final corte = al == null ? null : _dia(al);
+    final corte = al == null ? null : claveDia(al);
     var total = 0;
     for (final l in lineas) {
       if (l.anulada || l.mercaderiaId != mercaderiaId) continue;
-      if (corte != null && _dia(l.fecha).isAfter(corte)) continue;
+      if (corte != null && claveDia(l.fecha) > corte) continue;
       total += l.efecto;
     }
     return total;
@@ -368,7 +368,7 @@ class StockAlmacen {
     String mercaderiaId,
     DateTime fecha,
   ) {
-    final corte = _dia(fecha);
+    final corte = claveDia(fecha);
     final propias = ordenadas(
       lineas.where((l) => l.mercaderiaId == mercaderiaId),
     );
@@ -376,7 +376,7 @@ class StockAlmacen {
     var minimo = 0;
     var pasado = false;
     for (final l in propias) {
-      if (!pasado && _dia(l.fecha).isAfter(corte)) {
+      if (!pasado && claveDia(l.fecha) > corte) {
         pasado = true;
         minimo = saldo;
       }
@@ -436,12 +436,13 @@ class StockAlmacen {
     Iterable<LineaAlmacen> lineas,
     String mercaderiaId,
   ) {
-    DateTime? ultima;
+    LineaAlmacen? ultima;
     for (final l in lineas) {
       if (l.anulada || l.mercaderiaId != mercaderiaId) continue;
-      final dia = _dia(l.fecha);
-      if (ultima == null || dia.isAfter(ultima)) ultima = dia;
+      if (ultima == null || claveDia(l.fecha) > claveDia(ultima.fecha)) {
+        ultima = l;
+      }
     }
-    return ultima;
+    return ultima == null ? null : _dia(ultima.fecha);
   }
 }

@@ -6,8 +6,15 @@
 #
 #   flutter test test/captura_test.dart --tags captura --run-skipped
 #       → genera los PNG en la carpeta `capturas/`
+#
+#   flutter test test/medicion_inventario_test.dart --tags medicion --run-skipped
+#       → mide cuánto tarda el inventario con muchos productos
 tags:
   captura:
     skip: >-
       Se corre a mano:
       flutter test test/captura_test.dart --tags captura --run-skipped
+  medicion:
+    skip: >-
+      Se corre a mano:
+      flutter test test/medicion_inventario_test.dart --tags medicion --run-skipped
