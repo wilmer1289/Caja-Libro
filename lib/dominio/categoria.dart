@@ -43,6 +43,7 @@ class Categoria {
     this.frase,
     this.afectoIgv = false,
     this.comun = false,
+    this.oculta = false,
     this.propia = false,
   });
 
@@ -83,6 +84,11 @@ class Categoria {
   /// Las de todos los días, que se muestran primero.
   final bool comun;
 
+  /// Ya no se ofrece al registrar: las ventas se hacen con «Atender», y los
+  /// dividendos y las regalías no son de una bodega ni de una botica. Lo
+  /// registrado antes con ellas se sigue viendo y corrigiendo.
+  final bool oculta;
+
   /// Creada por el usuario con el "+" del formulario: no viene con la app, se
   /// guarda en la base del equipo.
   final bool propia;
@@ -107,6 +113,7 @@ class Categoria {
     cuentaResultado: '70121',
     afectoIgv: true,
     comun: true,
+    oculta: true,
   );
 
   static const cobrosFiado = Categoria(
@@ -172,6 +179,7 @@ class Categoria {
     cuentaAsociada: '1633',
     cuentaRelacionada: '1733',
     frase: 'Cobro de dividendos',
+    oculta: true,
   );
 
   static const regalias = Categoria(
@@ -182,6 +190,7 @@ class Categoria {
     cuentaAsociada: '1632',
     cuentaRelacionada: '1732',
     frase: 'Cobro de regalías',
+    oculta: true,
   );
 
   // --- Salidas ---
@@ -442,14 +451,14 @@ class Categoria {
 
   /// Las de todos los días, que van primero en el formulario.
   static List<Categoria> comunesDe(Tipo tipo) =>
-      base.where((c) => c.tipo == tipo && c.comun).toList();
+      base.where((c) => c.tipo == tipo && c.comun && !c.oculta).toList();
 
   /// Las creadas por el usuario, que van como fichas después de las comunes.
   static List<Categoria> propiasDe(Tipo tipo) =>
       _propias.where((c) => c.tipo == tipo).toList();
 
   static List<Categoria> restoDe(Tipo tipo) =>
-      base.where((c) => c.tipo == tipo && !c.comun).toList();
+      base.where((c) => c.tipo == tipo && !c.comun && !c.oculta).toList();
 
   Map<String, Object?> aMapa() => {
     'id': id,

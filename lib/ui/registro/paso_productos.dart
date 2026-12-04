@@ -133,7 +133,7 @@ class PasoProductos extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: ChoiceChip(
-              label: const Text('No es mercadería'),
+              label: const Text('Es un servicio'),
               selected: esServicio,
               onSelected: onServicio,
             ),
@@ -157,7 +157,8 @@ class PasoProductos extends StatelessWidget {
                   SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      'Es un servicio: no descuenta productos del inventario ni requiere costo de kardex.',
+                      'No descuenta nada del inventario: un delivery, una '
+                      'instalación, una inyección.',
                       style: TextStyle(fontSize: 12, color: Tokens.texto2),
                     ),
                   ),

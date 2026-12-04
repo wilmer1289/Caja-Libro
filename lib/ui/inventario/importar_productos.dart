@@ -71,7 +71,7 @@ class FilaProductoImportada {
 /// - C unidad de la Tabla 6 (opcional: sin ella, unidades)
 /// - D cantidad (vacía o cero: el producto entra sin stock)
 /// - E costo unitario sin IGV (obligatorio si hay cantidad)
-/// - F precio de venta sin IGV (opcional)
+/// - F precio de venta con IGV, el que paga el cliente (opcional)
 class ImportadorProductosExcel {
   ImportadorProductosExcel._();
 
@@ -81,7 +81,7 @@ class ImportadorProductosExcel {
     'Unidad (opcional)',
     'Cantidad',
     'Costo unitario sin IGV',
-    'Precio de venta sin IGV (opcional)',
+    'Precio de venta con IGV (opcional)',
   ];
 
   /// Lo mismo que [leer], en otro hilo: con miles de filas, la pantalla no
@@ -178,7 +178,7 @@ class ImportadorProductosExcel {
           : _buscarUnidad(unidadEscrita);
       if (unidad == null) {
         errores.add(
-          'La unidad debe ser un código o un nombre de la Tabla 6 '
+          'La unidad debe ser un código o un nombre de unidad '
           '(07 und, 01 kg, 08 l…).',
         );
       } else if (unidad.codigo == TablasSunat.otraUnidad) {
@@ -438,17 +438,17 @@ class ImportadorProductosExcel {
           'libre: P001, P002…',
       'B · Descripción: obligatoria, hasta ${ReglasMercaderia.largoMaximo} '
           'letras y sin repetirse.',
-      'C · Unidad: opcional. Código o nombre de la Tabla 6 de SUNAT: 07 und, '
+      'C · Unidad: opcional. Código o nombre de la unidad: 07 und, '
           '01 kg, 08 l, 12 caja… Vacía = unidades (07).',
       'D · Cantidad: las unidades que tienes hoy. Vacía o 0 = el producto '
           'entra sin stock.',
       'E · Costo unitario sin IGV: cuánto te costó cada unidad. Obligatorio '
           'si hay cantidad.',
-      'F · Precio de venta sin IGV: opcional. El precio al que vendes cada '
-          'unidad, sin el IGV.',
+      'F · Precio de venta con IGV: opcional. Lo que paga el cliente por '
+          'cada unidad. Sin precio, el producto no se puede vender.',
     ];
     final ejemplo = [
-      ['P001', 'Arroz Costeño 5 kg', '07', '24', '18.50', '22.00'],
+      ['P001', 'Arroz Costeño 5 kg', '07', '24', '18.50', '26.20'],
       ['', 'Gaseosa 500 ml', 'und', '48', '1.80', '2.50'],
       ['', 'Azúcar rubia', 'kg', '50', '3.20', ''],
       ['', 'Detergente 1 kg', '', '0', '', '9.90'],
@@ -992,7 +992,7 @@ class _Columnas extends StatelessWidget {
           TextSpan(text: 'E ', style: fuerte),
           TextSpan(text: 'costo unitario sin IGV · '),
           TextSpan(text: 'F ', style: fuerte),
-          TextSpan(text: 'precio de venta sin IGV (opcional). '),
+          TextSpan(text: 'precio de venta con IGV (opcional). '),
           TextSpan(
             text:
                 'La primera fila puede tener los títulos. Sin código, Mi Caja '

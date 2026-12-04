@@ -109,6 +109,7 @@ class _DialogoCerrarMesState extends State<_DialogoCerrarMes> {
         .where(
           (m) =>
               !m.eliminado &&
+              m.mueveDinero &&
               !m.fecha.isBefore(desde) &&
               m.fecha.isBefore(hasta),
         )

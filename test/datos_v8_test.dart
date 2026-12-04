@@ -84,7 +84,10 @@ void main() {
             ..remove('exportacion')
             ..remove('registrado_por')
             ..remove('anulado_en')
-            ..remove('reemplazado_por');
+            ..remove('reemplazado_por')
+            ..remove('sin_comprobante')
+            ..remove('servicios')
+            ..remove('cliente_fiado');
       await db.insert('movimientos', viejo);
       await db.close();
 

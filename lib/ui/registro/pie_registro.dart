@@ -33,7 +33,11 @@ class PieRegistro extends StatelessWidget {
     required this.onGuardar,
     required this.onGuardarEImprimir,
     this.onAbrirCaja,
+    this.etiquetaGuardar = 'Guardar',
   });
+
+  /// «Guardar», o «Cobrar» cuando se cobra una venta.
+  final String etiquetaGuardar;
 
   final Color color;
   final bool ultimoPaso;
@@ -75,7 +79,7 @@ class PieRegistro extends StatelessWidget {
                       color: Colors.white,
                     ),
                   )
-                : const Text('Guardar'),
+                : Text(etiquetaGuardar),
           )
         : FilledButton.icon(
             onPressed: bloqueado ? null : onContinuar,

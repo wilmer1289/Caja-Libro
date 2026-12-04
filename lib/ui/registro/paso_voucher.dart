@@ -62,7 +62,11 @@ class PasoVoucher extends StatelessWidget {
     required this.onUsarMonto,
     required this.onUsarFecha,
     required this.onCambio,
+    this.pideFactura = false,
   });
+
+  /// Al cobrar con factura: la razón social y el RUC son obligatorios.
+  final bool pideFactura;
 
   final Tipo tipo;
   final MedioPago medio;
@@ -254,7 +258,9 @@ class PasoVoucher extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         EtiquetaRegistro(
-          exigeCliente
+          pideFactura
+              ? 'Razón social del cliente (obligatorio)'
+              : exigeCliente
               ? 'Cliente (obligatorio desde S/ 700)'
               : entro
               ? 'Cliente: quién pagó'
@@ -271,7 +277,11 @@ class PasoVoucher extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         EtiquetaRegistro(
-          exigeCliente ? 'DNI o RUC (obligatorio)' : 'DNI o RUC',
+          pideFactura
+              ? 'RUC del cliente (obligatorio)'
+              : exigeCliente
+              ? 'DNI o RUC (obligatorio)'
+              : 'DNI o RUC',
         ),
         TextField(
           controller: documento,

@@ -6,32 +6,41 @@ import '../../core/tema.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/importe.dart';
 import '../../dominio/mercaderia.dart';
+import '../../dominio/precio.dart';
 import '../inventario/producto_dialogo.dart';
+import '../widgets/ayuda_precio.dart';
 import '../widgets/selector_producto.dart';
 
 /// Borrador editable de una línea del paso Productos.
 ///
 /// Los importes se guardan en centavos y las cantidades en milésimas, igual
-/// que el kardex. En una venta, [valor] es el precio unitario; en una compra,
-/// es el importe bruto de la línea antes del descuento.
+/// que el kardex. En una venta, [valor] es el precio unitario sin IGV; en una
+/// compra, es el importe de la línea, lo que se pagó.
+///
+/// En una compra, [precioVenta] es el precio con IGV al que se venderá cada
+/// unidad del stock: se llena con el del producto y, al guardar la compra,
+/// si se cambió, queda como el nuevo precio.
 class LineaProductoBorrador {
   LineaProductoBorrador({
     this.mercaderiaId,
     String cantidad = '1',
     String valor = '',
     String descuento = '0',
+    String precioVenta = '',
     this.enUnidadDeCompra = false,
     this.importeOriginal,
     this.conservarImporte = false,
     this.autoImporte = false,
   }) : cantidad = TextEditingController(text: cantidad),
        valor = TextEditingController(text: valor),
-       descuento = TextEditingController(text: descuento);
+       descuento = TextEditingController(text: descuento),
+       precioVenta = TextEditingController(text: precioVenta);
 
   String? mercaderiaId;
   final TextEditingController cantidad;
   final TextEditingController valor;
   final TextEditingController descuento;
+  final TextEditingController precioVenta;
   bool enUnidadDeCompra;
   int? importeOriginal;
   bool conservarImporte;
@@ -41,6 +50,16 @@ class LineaProductoBorrador {
   int? get valorCentavos => Importe.leer(valor.text);
   int? get descuentoCentavos =>
       descuento.text.trim().isEmpty ? 0 : Importe.leer(descuento.text);
+
+  /// El precio de venta escrito, con IGV. Null si está vacío o no sirve.
+  int? get precioVentaCentavos {
+    final precio = Importe.leer(precioVenta.text);
+    return precio == null || precio <= 0 ? null : precio;
+  }
+
+  /// Se escribió algo en el precio de venta que no es un precio.
+  bool get precioVentaInvalido =>
+      precioVenta.text.trim().isNotEmpty && precioVentaCentavos == null;
 
   int? importeNeto({required bool compra}) {
     final descuento = descuentoCentavos;
@@ -79,6 +98,7 @@ class LineaProductoBorrador {
     cantidad.dispose();
     valor.dispose();
     descuento.dispose();
+    precioVenta.dispose();
   }
 
   static int? _importeVenta(int? precioCentavos, int? cantidadMil) {
@@ -214,28 +234,34 @@ class LineaProducto extends StatelessWidget {
                   ocupados: ocupados,
                   detalle: (p) => textoStock(p, stockDisponible(p.id)),
                   alElegir: onSeleccionar,
-                  // En una compra no se pregunta cuánto hay: lo trae ella.
-                  alCrear: (nombre) async => (await ProductoDialogo.abrir(
-                    context,
-                    nombre: nombre,
-                    conStock: !compra,
-                  ))?.id,
+                  // Sólo en una compra se crea un producto: no se vende lo
+                  // que no está en el inventario. Y en la compra no se
+                  // pregunta cuánto hay: lo trae ella.
+                  alCrear: compra
+                      ? (nombre) async => (await ProductoDialogo.abrir(
+                          context,
+                          nombre: nombre,
+                          conStock: false,
+                        ))?.id
+                      : null,
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: 'Agregar producto',
-                onPressed: () async {
-                  final nuevo = await ProductoDialogo.abrir(
-                    context,
-                    conStock: !compra,
-                  );
-                  if (context.mounted && nuevo != null) {
-                    onSeleccionar(nuevo.id);
-                  }
-                },
-                icon: const Icon(Icons.add_rounded),
-              ),
+              if (compra) ...[
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: 'Crear producto',
+                  onPressed: () async {
+                    final nuevo = await ProductoDialogo.abrir(
+                      context,
+                      conStock: false,
+                    );
+                    if (context.mounted && nuevo != null) {
+                      onSeleccionar(nuevo.id);
+                    }
+                  },
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 12),
@@ -260,7 +286,7 @@ class LineaProducto extends StatelessWidget {
                 final valorWidget = campoNumero(
                   etiqueta: compra
                       ? 'Importe de la línea'
-                      : 'Precio por unidad',
+                      : 'Precio por unidad (sin IGV)',
                   controller: borrador.valor,
                   prefijo: 'S/ ',
                   alCambiar: (_) {
@@ -279,7 +305,14 @@ class LineaProducto extends StatelessWidget {
                     onCambio();
                   },
                 );
-                final campos = [cantidadWidget, valorWidget, descuentoWidget];
+                // En una compra no hay descuento: el importe de la línea es
+                // lo que se pagó, ya con la rebaja que haya hecho el
+                // proveedor.
+                final campos = [
+                  cantidadWidget,
+                  valorWidget,
+                  if (!compra) descuentoWidget,
+                ];
                 if (estrecho) {
                   return Column(
                     children: [
@@ -311,7 +344,8 @@ class LineaProducto extends StatelessWidget {
                 style: const TextStyle(fontSize: 12, color: Tokens.texto2),
               ),
             ],
-            if (importe != null) ...[
+            // En una compra el importe neto es el mismo que se escribió.
+            if (importe != null && !compra) ...[
               const SizedBox(height: 9),
               Row(
                 children: [
@@ -340,6 +374,43 @@ class LineaProducto extends StatelessWidget {
               Text(
                 'Costo unitario resultante: ${Formato.soles((importe * Cantidad.escala / cantidadStock) / 100)} por ${producto.abreviaturaUnidad}.',
                 style: const TextStyle(fontSize: 12, color: Tokens.texto2),
+              ),
+            ],
+            if (compra) ...[
+              const SizedBox(height: 14),
+              TextField(
+                controller: borrador.precioVenta,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                ],
+                onChanged: (_) => onCambio(),
+                decoration: InputDecoration(
+                  labelText:
+                      'Precio de venta por ${producto.abreviaturaUnidad} '
+                      '(con IGV)',
+                  prefixText: 'S/ ',
+                  isDense: true,
+                  errorText: borrador.precioVentaInvalido
+                      ? 'Escribe un precio mayor que cero, o déjalo vacío.'
+                      : null,
+                ),
+              ),
+              AyudaPrecio(
+                costo: importe == null || cantidadStock == null
+                    ? null
+                    : ReglasPrecio.costoUnitario(importe, cantidadStock),
+                precio: borrador.precioVentaCentavos,
+                unidad: producto.abreviaturaUnidad,
+                avisarSinPrecio: true,
+                onUsar: (centavos) {
+                  borrador.precioVenta.text = (centavos / 100).toStringAsFixed(
+                    2,
+                  );
+                  onCambio();
+                },
               ),
             ],
             if (!compra && disponible != null) ...[

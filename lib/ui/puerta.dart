@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../datos/auth/autenticador.dart';
-import '../datos/auth/autenticador_local.dart';
+import '../datos/auth/autenticador_usuarios.dart';
+import '../estado/estado_caja.dart';
 import 'inicio.dart';
 import 'login/login_escritorio.dart';
 import 'login/login_pagina.dart';
@@ -9,6 +11,7 @@ import 'login/panel_personajes.dart';
 import 'widgets/fondo_cromo.dart';
 import 'login/personajes.dart';
 import 'shell/barra_lateral.dart';
+import 'usuarios/clave_dialogo.dart';
 
 /// Decide qué se ve al abrir la app: el login o el libro de caja.
 ///
@@ -16,9 +19,10 @@ import 'shell/barra_lateral.dart';
 /// conecte Firebase Auth, acá se preguntará si ya hay sesión guardada y se
 /// cambiará el autenticador; lo de abajo no cambia.
 class Puerta extends StatefulWidget {
-  const Puerta({super.key, this.autenticador = const AutenticadorLocal()});
+  const Puerta({super.key, this.autenticador});
 
-  final Autenticador autenticador;
+  /// Sin uno, se entra con los usuarios que crea el administrador.
+  final Autenticador? autenticador;
 
   @override
   State<Puerta> createState() => _PuertaState();
@@ -26,7 +30,14 @@ class Puerta extends StatefulWidget {
 
 class _PuertaState extends State<Puerta> with SingleTickerProviderStateMixin {
   /// Quién está adentro. Null mientras nadie entró.
-  String? _usuario;
+  EntradaOk? _entrada;
+
+  /// Cambia cada vez que se vuelve al login, para que arranque limpio.
+  int _vuelta = 0;
+
+  late final Autenticador _autenticador =
+      widget.autenticador ??
+      AutenticadorUsuarios(context.read<EstadoCaja>().verificarUsuario);
 
   /// El paso del login a la app. En escritorio, el panel verde se angosta
   /// hasta quedar del ancho de la barra lateral: es el mismo verde, así que
@@ -44,12 +55,25 @@ class _PuertaState extends State<Puerta> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
-  void _entrar(String nombre) {
+  Future<void> _entrar(EntradaOk entrada) async {
+    var cuenta = entrada.cuenta;
+    if (cuenta != null) {
+      context.read<EstadoCaja>().iniciarSesion(cuenta);
+      // La contraseña la puso el administrador: antes de pasar, la persona
+      // elige la suya. Si no quiere, vuelve al login.
+      if (cuenta.cambiarClave) {
+        final elegida = await ClaveDialogo.abrir(context, obligatoria: true);
+        if (!mounted) return;
+        if (elegida == null) return _salir();
+        cuenta = elegida;
+      }
+    }
+    if (!mounted) return;
     final esEscritorio =
         MediaQuery.sizeOf(context).width >= anchoEscritorioLogin;
 
     setState(() {
-      _usuario = nombre;
+      _entrada = EntradaOk(entrada.nombre, cuenta: cuenta);
       _conTransicion = esEscritorio;
     });
 
@@ -60,17 +84,30 @@ class _PuertaState extends State<Puerta> with SingleTickerProviderStateMixin {
     }
   }
 
+  void _salir() {
+    context.read<EstadoCaja>().cerrarSesion();
+    setState(() {
+      _entrada = null;
+      _vuelta++;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final usuario = _usuario;
+    final entrada = _entrada;
 
-    if (usuario == null) {
-      return LoginPagina(autenticador: widget.autenticador, onEntrar: _entrar);
+    if (entrada == null) {
+      return LoginPagina(
+        key: ValueKey(_vuelta),
+        autenticador: _autenticador,
+        onEntrar: _entrar,
+      );
     }
 
     final app = Inicio(
-      usuario: usuario,
-      onSalir: () => setState(() => _usuario = null),
+      usuario: entrada.nombre,
+      sesion: entrada.cuenta,
+      onSalir: _salir,
     );
 
     if (!_conTransicion) return app;

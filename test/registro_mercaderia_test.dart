@@ -37,7 +37,14 @@ void main() {
     Pcge.cargarDeTexto(File('assets/pcge.json').readAsStringSync());
   });
 
-  Future<void> abrir(WidgetTester tester, EstadoCaja estado, Tipo tipo) async {
+  /// `categoriaInicialId` abre el formulario de una venta como al
+  /// corregir una de antes: las ventas nuevas van por «Atender».
+  Future<void> abrir(
+    WidgetTester tester,
+    EstadoCaja estado,
+    Tipo tipo, {
+    String? categoriaInicialId,
+  }) async {
     tester.view.physicalSize = const Size(933, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -54,7 +61,11 @@ void main() {
             builder: (context) => Scaffold(
               body: Center(
                 child: FilledButton(
-                  onPressed: () => RegistroHoja.abrir(context, tipo),
+                  onPressed: () => RegistroHoja.abrir(
+                    context,
+                    tipo,
+                    categoriaInicialId: categoriaInicialId,
+                  ),
                   child: const Text('Abrir registro'),
                 ),
               ),
@@ -101,7 +112,7 @@ void main() {
     expect(find.text('¿Qué mercadería?'), findsNothing);
     await tester.tap(find.text('Agregar producto'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Agregar producto'));
+    await tester.tap(find.byTooltip('Crear producto'));
     await tester.pumpAndSettle();
 
     expect(find.text('Nuevo producto'), findsOneWidget);
@@ -129,7 +140,7 @@ void main() {
     final precio = find.byWidgetPredicate(
       (w) =>
           w is TextField &&
-          w.decoration?.labelText == 'Precio de venta (sin IGV)',
+          w.decoration?.labelText == 'Precio de venta (con IGV)',
     );
     await tester.enterText(precio, '20');
     await tester.tap(find.text('Agregar producto').last);
@@ -139,7 +150,7 @@ void main() {
     expect(producto.nombre, 'Tela');
     expect(producto.unidadCompra, '12');
     expect(producto.factorCompra, 12000);
-    expect(producto.precioSugerido, 2000);
+    expect(producto.precioVenta, 2000);
     expect(
       find.textContaining('El inventario recibirá 12 und'),
       findsOneWidget,
@@ -150,26 +161,28 @@ void main() {
     estado.dispose();
   });
 
-  testWidgets('No es mercadería sigue permitiendo registrar servicios', (
+  testWidgets('el formulario de una venta permite marcarla como servicio', (
     tester,
   ) async {
     final repo = RepositorioDemo();
     final estado = EstadoCaja(repo);
     await estado.cargar();
     estado.ultimoMedio = MedioPago.yape;
-    estado.ultimaCategoriaIngreso = 'ventas';
 
-    await abrir(tester, estado, Tipo.entro);
+    await abrir(tester, estado, Tipo.entro, categoriaInicialId: 'ventas');
     final monto = find.byType(TextField).first;
     await tester.ensureVisible(monto);
     await tester.enterText(monto, '100');
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
 
-    expect(find.text('No es mercadería'), findsOneWidget);
-    await tester.tap(find.text('No es mercadería'));
+    expect(find.text('Es un servicio'), findsOneWidget);
+    await tester.tap(find.text('Es un servicio'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Es un servicio'), findsOneWidget);
+    expect(
+      find.textContaining('No descuenta nada del inventario'),
+      findsOneWidget,
+    );
     expect(find.text('Agregar producto'), findsNothing);
 
     await alVoucher(tester);

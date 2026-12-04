@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../dominio/importe.dart';
-import '../../dominio/negocio.dart';
 import '../../estado/estado_caja.dart';
 import '../widgets/enfoque.dart';
 
@@ -108,6 +107,9 @@ class _NegocioPaginaState extends State<NegocioPagina> {
   late final TextEditingController _tesorero;
 
   late DateTime _inicioPeriodo;
+
+  /// Muestra «Venta de exportación» al cobrar.
+  late bool _vendeAlExterior;
   bool _intentoGuardar = false;
   bool _guardando = false;
 
@@ -130,6 +132,7 @@ class _NegocioPaginaState extends State<NegocioPagina> {
 
     final hoy = DateTime.now();
     _inicioPeriodo = n.inicioPeriodo ?? DateTime(hoy.year, hoy.month);
+    _vendeAlExterior = n.vendeAlExterior;
   }
 
   @override
@@ -232,8 +235,10 @@ class _NegocioPaginaState extends State<NegocioPagina> {
     final navegador = Navigator.of(context);
 
     try {
+      // Sobre lo que ya estaba: así no se pierde lo que esta ventana no
+      // muestra, como el método de valuación o la ganancia sugerida.
       await estado.guardarNegocio(
-        Negocio(
+        estado.negocio.copiarCon(
           razonSocial: _razon.text.trim(),
           documento: _documento.text.trim(),
           direccion: _direccion.text.trim(),
@@ -243,6 +248,7 @@ class _NegocioPaginaState extends State<NegocioPagina> {
           saldoInicialBanco: banco,
           inicioPeriodo: _inicioPeriodo,
           tesorero: _tesorero.text.trim(),
+          vendeAlExterior: _vendeAlExterior,
         ),
       );
       if (!mounted) return;
@@ -276,7 +282,11 @@ class _NegocioPaginaState extends State<NegocioPagina> {
 
   @override
   Widget build(BuildContext context) {
-    final metodoValuacion = context.watch<EstadoCaja>().negocio.metodoValuacion.etiqueta;
+    final metodoValuacion = context
+        .watch<EstadoCaja>()
+        .negocio
+        .metodoValuacion
+        .etiqueta;
     return LayoutBuilder(
       builder: (context, medidas) {
         final ancho = medidas.maxWidth >= 640;
@@ -411,9 +421,42 @@ class _NegocioPaginaState extends State<NegocioPagina> {
             ),
             const SizedBox(height: 8),
             const _Bloque(
+              icono: Icons.point_of_sale_outlined,
+              titulo: 'Ventas',
+              bajada: 'Lo que aparece al cobrar en «Atender».',
+            ),
+            Material(
+              color: Tokens.fondo,
+              borderRadius: BorderRadius.circular(Tokens.radio),
+              child: SwitchListTile(
+                value: _vendeAlExterior,
+                onChanged: (v) => setState(() => _vendeAlExterior = v),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(Tokens.radio),
+                  side: const BorderSide(color: Tokens.borde),
+                ),
+                title: const Text(
+                  'Vendo al exterior (exportación)',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Tokens.texto,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Al cobrar aparece «Venta de exportación» en «Más '
+                  'opciones»: va sin IGV y con factura.',
+                  style: TextStyle(fontSize: 12, color: Tokens.texto2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const _Bloque(
               icono: Icons.inventory_2_outlined,
               titulo: 'Inventario',
-              bajada: 'Método de valuación usado para calcular el costo de salida.',
+              bajada:
+                  'Método de valuación usado para calcular el costo de salida.',
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),

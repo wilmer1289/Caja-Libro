@@ -31,7 +31,13 @@ class FilaMovimiento extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entro = movimiento.tipo == Tipo.entro;
-    final color = entro ? Tokens.entro : Tokens.salio;
+    // Lo fiado no movió plata: ni verde ni rojo.
+    final fiado = movimiento.esFiado;
+    final color = fiado
+        ? Tokens.fiado
+        : entro
+        ? Tokens.entro
+        : Tokens.salio;
 
     final fila = InkWell(
       onTap: onTap,
@@ -78,7 +84,7 @@ class FilaMovimiento extends StatelessWidget {
                       Flexible(
                         child: Text(
                           '${movimiento.categoria.etiqueta} · '
-                          '${movimiento.medio.etiqueta} · '
+                          '${fiado ? 'Fiado a ${movimiento.clienteFiado ?? ''}' : movimiento.medio.etiqueta} · '
                           '${Formato.fechaRelativa(movimiento.fecha)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -119,7 +125,9 @@ class FilaMovimiento extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${entro ? '+' : '−'} ${Formato.soles(movimiento.monto)}',
+                  fiado
+                      ? Formato.soles(movimiento.monto)
+                      : '${entro ? '+' : '−'} ${Formato.soles(movimiento.monto)}',
                   style: TextStyle(
                     color: color,
                     fontWeight: FontWeight.w700,

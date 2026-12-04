@@ -33,11 +33,19 @@ enum MedioPago {
   tarjeta('Tarjeta de débito', Cuenta.banco, '005'),
   tarjetaCredito('Tarjeta de crédito', Cuenta.banco, '006'),
   cheque('Cheque no negociable', Cuenta.banco, '007'),
-  otro('Otro medio', Cuenta.banco, '999');
+  otro('Otro medio', Cuenta.banco, '999'),
+
+  /// El cliente se lleva lo que compró y paga después. No entra plata ni a
+  /// la caja ni al banco: la venta queda en su cuenta de «Lo que te deben»
+  /// hasta que pague, y ese pago sí entra (Entró → Cobros de fiado). Sólo
+  /// se ofrece al cobrar en «Atender».
+  fiado('Fiado', null, '');
 
   const MedioPago(this.etiqueta, this.cuenta, this.codigoTabla1);
   final String etiqueta;
-  final Cuenta cuenta;
+
+  /// Dónde entra o de dónde sale la plata. Null en el fiado: no la mueve.
+  final Cuenta? cuenta;
 
   /// Código de la Tabla 1 de SUNAT (hoja T1 del Excel).
   final String codigoTabla1;

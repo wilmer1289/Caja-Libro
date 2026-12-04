@@ -4,6 +4,9 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../dominio/igv.dart';
+import '../../dominio/importe.dart';
+import '../../dominio/usuario.dart';
 import 'esquema.dart';
 
 /// Abre la base local. Android trae SQLite de fábrica; Windows necesita que
@@ -48,6 +51,8 @@ class BaseDatos {
       await db.execute(Esquema.crearFondo);
       await db.execute(Esquema.crearKardex);
       await db.execute(Esquema.crearCierres);
+      await db.execute(Esquema.crearBoletasDia);
+      await _crearUsuarios(db);
       for (final indice in [...Esquema.indices, ...Esquema.indicesV9]) {
         await db.execute(indice);
       }
@@ -98,8 +103,66 @@ class BaseDatos {
           await _agregarSiFalta(db, tabla, columna, definicion);
         }
       }
+      if (desde < 11) {
+        for (final (tabla, columna, definicion) in Esquema.columnasV11) {
+          await _agregarSiFalta(db, tabla, columna, definicion);
+        }
+        await _migrarV11(db);
+      }
+      // v12 agrega dos columnas y una tabla: lo registrado no cambia.
+      if (desde < 12) {
+        for (final (tabla, columna, definicion) in Esquema.columnasV12) {
+          await _agregarSiFalta(db, tabla, columna, definicion);
+        }
+        await db.execute(Esquema.crearBoletasDia);
+      }
+      // v13 agrega los usuarios. Quien ya usaba la app sigue entrando con
+      // la cuenta de siempre, que pasa a ser el administrador.
+      if (desde < 13) await _crearUsuarios(db);
     },
   );
+
+  /// La tabla de usuarios con la cuenta de fábrica adentro.
+  static Future<void> _crearUsuarios(Database db) async {
+    await db.execute(Esquema.crearUsuarios);
+    await db.insert(
+      Esquema.tablaUsuarios,
+      Usuario.deFabrica(DateTime.now()).aMapa(),
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  /// El precio guardado era sin IGV y desde la v11 es el que paga el
+  /// cliente: se le suma el IGV con la misma regla de la app, para que en el
+  /// mostrador siga cobrándose lo mismo. Quien ya registró una exportación
+  /// sigue viendo esa opción al cobrar.
+  static Future<void> _migrarV11(Database db) async {
+    final conPrecio = await db.query(
+      Esquema.tablaMercaderias,
+      columns: ['id', 'precio_sugerido'],
+      where: 'precio_sugerido IS NOT NULL',
+    );
+    for (final fila in conPrecio) {
+      final sinIgv = fila['precio_sugerido']! as int;
+      final conIgv = Igv.agregar(sinIgv);
+      await db.update(
+        Esquema.tablaMercaderias,
+        {
+          'precio_sugerido': conIgv > Importe.maximoCentavos
+              ? Importe.maximoCentavos
+              : conIgv,
+        },
+        where: 'id = ?',
+        whereArgs: [fila['id']],
+      );
+    }
+    final exportaciones = await db.rawQuery(
+      'SELECT 1 FROM ${Esquema.tablaMovimientos} WHERE exportacion = 1 LIMIT 1',
+    );
+    if (exportaciones.isNotEmpty) {
+      await db.update(Esquema.tablaNegocio, {'vende_exterior': 1});
+    }
+  }
 
   static Future<void> _agregarSiFalta(
     Database db,

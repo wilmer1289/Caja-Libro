@@ -120,6 +120,8 @@ class LibroMayor {
             .where(
               (m) =>
                   !m.eliminado &&
+                  // Lo fiado no está en la caja ni en el banco.
+                  m.mueveDinero &&
                   m.fecha.isBefore(manana) &&
                   (apertura == null || !m.fecha.isBefore(apertura)),
             )

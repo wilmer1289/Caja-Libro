@@ -48,6 +48,11 @@ class Tokens {
   static const salioVivo = Color(0xFFE08A80);
   static const salioSuave = Color(0xFFF9ECEA);
 
+  /// Lo fiado: el cliente se lo llevó y todavía lo debe. Ni verde (no entró
+  /// plata) ni rojo (no salió): un azul tranquilo, de cuenta por cobrar.
+  static const fiado = Color(0xFF4A6A9E);
+  static const fiadoSuave = Color(0xFFEDF2F9);
+
   // --- Contenido claro, en tonos cálidos ---
   static const texto = Color(0xFF24211F);
   static const texto2 = Color(0xFF77716B);

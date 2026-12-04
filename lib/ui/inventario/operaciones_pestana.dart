@@ -125,7 +125,7 @@ class OperacionesPestana extends StatelessWidget {
                       costo: costo,
                       fecha: linea.fecha,
                       motivo: linea.glosa,
-                      registradoPor: linea.registradoPor,
+                      registradoPor: estado.nombreDe(linea.registradoPor),
                       entra: linea.entrada,
                     );
                   },

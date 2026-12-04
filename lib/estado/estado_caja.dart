@@ -6,21 +6,27 @@ import '../core/formato.dart';
 import '../datos/repositorio/repositorio_movimientos.dart';
 import '../dominio/almacen.dart';
 import '../dominio/banco.dart';
+import '../dominio/boleta.dart';
+import '../dominio/boleta_dia.dart';
 import '../dominio/categoria.dart';
 import '../dominio/cierre_mes.dart';
 import '../dominio/efectivo.dart';
 import '../dominio/enums.dart';
+import '../dominio/fiado.dart';
 import '../dominio/fondo.dart';
 import '../dominio/jornada.dart';
 import '../dominio/mayor.dart';
 import '../dominio/movimiento.dart';
 import '../dominio/negocio.dart';
 import '../dominio/mercaderia.dart';
+import '../dominio/precio.dart';
 import '../dominio/inventario.dart';
 import '../dominio/kardex.dart';
 import '../dominio/libro_diario.dart';
 import '../dominio/resumen.dart';
 import '../dominio/reglas_mercaderia.dart';
+import '../dominio/servicio.dart';
+import '../dominio/usuario.dart';
 
 /// Lo que sale de las líneas del almacén: las que cuentan, el kardex y los
 /// índices por producto y por movimiento.
@@ -150,14 +156,171 @@ class EstadoCaja extends ChangeNotifier {
   List<Mercaderia> _mercaderias = const [];
   List<LineaAlmacen> _lineas = const [];
   List<CierreMes> _cierres = const [];
+  List<BoletaDia> _boletasDia = const [];
 
   /// Quién entró a la app. Lo pone la pantalla de ingreso, y queda como
-  /// «registrado por» en cada movimiento y en cada línea del almacén.
+  /// «registrado por» en cada movimiento y en cada línea del almacén. Con
+  /// una sesión es su usuario, que no cambia nunca.
   String usuario = '';
 
+  // --- Usuarios y permisos ---
+
+  List<Usuario> _usuarios = const [];
+  Usuario? _sesion;
+
+  /// La cuenta de quien entró. Null en las pruebas que no la piden: ahí la
+  /// app se porta como con el administrador.
+  Usuario? get sesion => _sesion;
+
+  /// Entra alguien: desde ahora firma lo que registra y ve según su rol. No
+  /// avisa a nadie: se llama antes de la primera carga, que sí avisa.
+  void iniciarSesion(Usuario cuenta) {
+    _sesion = cuenta;
+    usuario = cuenta.usuario;
+  }
+
+  /// Sale quien estaba: lo próximo que se registre ya no va a su nombre, y
+  /// los filtros que dejó puestos no los hereda el que entre después.
+  void cerrarSesion() {
+    _sesion = null;
+    usuario = '';
+    limpiarFiltros();
+  }
+
+  /// Qué puede ver y hacer quien entró.
+  Permisos get permisos => _sesion?.permisos ?? Permisos.administrador;
+
+  /// Cómo se llama quien entró: para saludarlo y para firmar las actas.
+  String get nombreUsuario => _sesion?.nombre ?? usuario;
+
+  /// Todos los usuarios, también los desactivados.
+  List<Usuario> get usuarios => List.unmodifiable(_usuarios);
+
+  /// El nombre de quien registró algo, a partir de su usuario. Lo anotado
+  /// antes de que hubiera usuarios queda como se escribió.
+  String nombreDe(String? quien) {
+    if (quien == null || quien.isEmpty) return '';
+    for (final u in _usuarios) {
+      if (u.usuario == quien) return u.nombre;
+    }
+    return quien;
+  }
+
+  /// La cuenta de quien quiere entrar, si la contraseña coincide.
+  Future<Usuario?> verificarUsuario(String usuario, String clave) =>
+      _repo.verificarUsuario(usuario, clave);
+
+  Future<Usuario> crearUsuario({
+    required String nombre,
+    required String usuario,
+    required String clave,
+    required Rol rol,
+    VentanaCajero ventana = VentanaCajero.hoy,
+  }) async {
+    _exigir(
+      permisos.administraUsuarios,
+      'Solo el administrador crea usuarios.',
+    );
+    final nuevo = await _repo.crearUsuario(
+      nombre: nombre,
+      usuario: usuario,
+      clave: clave,
+      rol: rol,
+      ventana: ventana,
+      creadoPor: this.usuario,
+    );
+    await _recargarUsuarios();
+    return nuevo;
+  }
+
+  Future<Usuario> cambiarUsuario(
+    String id, {
+    String? nombre,
+    Rol? rol,
+    VentanaCajero? ventana,
+    bool? activo,
+  }) async {
+    _exigir(
+      permisos.administraUsuarios,
+      'Solo el administrador cambia los usuarios.',
+    );
+    // Uno mismo no se desactiva ni se baja de administrador: se quedaría
+    // afuera a mitad de lo que está haciendo.
+    if (id == _sesion?.id &&
+        (activo == false || (rol != null && rol != Rol.administrador))) {
+      throw ArgumentError(
+        'No puedes desactivarte ni dejar de ser administrador tú mismo: '
+        'pídeselo a otro administrador.',
+      );
+    }
+    final cambiado = await _repo.cambiarUsuario(
+      id,
+      nombre: nombre,
+      rol: rol,
+      ventana: ventana,
+      activo: activo,
+    );
+    if (_sesion?.id == id) _sesion = cambiado;
+    await _recargarUsuarios();
+    return cambiado;
+  }
+
+  /// Una contraseña nueva para quien olvidó la suya.
+  Future<Usuario> restablecerClave(String id, String clave) async {
+    _exigir(
+      permisos.administraUsuarios,
+      'Solo el administrador restablece contraseñas.',
+    );
+    final cambiado = await _repo.restablecerClave(id, clave);
+    if (_sesion?.id == id) _sesion = cambiado;
+    await _recargarUsuarios();
+    return cambiado;
+  }
+
+  /// Quien entró cambia su propia contraseña.
+  Future<Usuario> cambiarMiClave({
+    String? actual,
+    required String nueva,
+  }) async {
+    final cuenta = _sesion;
+    if (cuenta == null) throw ArgumentError('Primero entra con tu usuario.');
+    final cambiado = await _repo.cambiarClave(
+      cuenta.id,
+      actual: actual,
+      nueva: nueva,
+    );
+    _sesion = cambiado;
+    await _recargarUsuarios();
+    return cambiado;
+  }
+
+  Future<void> _recargarUsuarios() async {
+    _usuarios = await _repo.leerUsuarios();
+    notifyListeners();
+  }
+
+  static void _exigir(bool permitido, String mensaje) {
+    if (!permitido) throw ArgumentError(mensaje);
+  }
+
+  static const _soloPrecio =
+      'Solo el administrador pone o cambia el precio de venta. Avísale.';
+
+  static const _soloAnula =
+      'Solo el administrador anula o corrige lo registrado. Avísale.';
+
+  static bool _mismoDia(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
   /// Los movimientos anulados, del más nuevo al más viejo. No cuentan en
-  /// nada; están para mostrarlos con su marca.
-  List<Movimiento> get anulados => List.unmodifiable(_anulados);
+  /// nada; están para mostrarlos con su marca. El cajero ve sólo los suyos,
+  /// dentro de su ventana.
+  List<Movimiento> get anulados {
+    final p = permisos;
+    if (p.esAdministrador) return List.unmodifiable(_anulados);
+    final ahora = DateTime.now();
+    return List.unmodifiable(_anulados.where((m) => p.alcanza(m, ahora)));
+  }
 
   // --- Meses cerrados ---
 
@@ -167,8 +330,93 @@ class EstadoCaja extends ChangeNotifier {
   /// Si esa fecha cae en un mes cerrado: ya no se registra nada con ella.
   bool mesCerrado(DateTime fecha) => CierreMes.cerrado(_cierres, fecha);
 
+  // --- Fiado ---
+
+  (List<Movimiento>, List<CuentaFiado>)? _fiado;
+
+  /// Las cuentas de fiado: primero quienes deben, de la deuda más vieja a
+  /// la más nueva; al final quienes ya están al día.
+  List<CuentaFiado> get cuentasFiado {
+    final guardado = _fiado;
+    if (guardado != null && identical(guardado.$1, _movimientos)) {
+      return guardado.$2;
+    }
+    final cuentas = List<CuentaFiado>.unmodifiable(
+      CuentasFiado.de(_movimientos),
+    );
+    _fiado = (_movimientos, cuentas);
+    return cuentas;
+  }
+
+  /// Quienes todavía deben algo.
+  List<CuentaFiado> get deudores => [
+    for (final c in cuentasFiado)
+      if (!c.alDia) c,
+  ];
+
+  /// Lo que te deben todos juntos, en centavos.
+  int get totalFiado => CuentasFiado.total(cuentasFiado);
+
+  /// La cuenta de fiado de un nombre, si tiene una.
+  CuentaFiado? cuentaFiadoDe(String nombre) =>
+      CuentasFiado.buscar(cuentasFiado, nombre);
+
+  // --- Boletas del día ---
+
+  (List<Movimiento>, List<BoletaDia>, List<DiaSinBoleta>)? _sinBoleta;
+
+  /// Las boletas del día ya emitidas, de la más vieja a la más nueva.
+  List<BoletaDia> get boletasDia => List.unmodifiable(_boletasDia);
+
+  /// Los días con ventas de hasta S/ 5 sin comprobante que todavía no van
+  /// en una boleta del día, del más viejo al más nuevo.
+  List<DiaSinBoleta> get diasSinBoleta {
+    final guardado = _sinBoleta;
+    if (guardado != null &&
+        identical(guardado.$1, _movimientos) &&
+        identical(guardado.$2, _boletasDia)) {
+      return guardado.$3;
+    }
+    final dias = List<DiaSinBoleta>.unmodifiable(
+      BoletasDelDia.pendientes(_movimientos, _boletasDia),
+    );
+    _sinBoleta = (_movimientos, _boletasDia, dias);
+    return dias;
+  }
+
+  /// La boleta del día en que va una venta, si ya se emitió.
+  BoletaDia? boletaDiaDe(String movimientoId) =>
+      BoletasDelDia.de(movimientoId, _boletasDia);
+
+  /// Emite la boleta del día por las ventas sin comprobante de `dia`.
+  Future<BoletaDia> emitirBoletaDelDia(DateTime dia) async {
+    final boleta = await _repo.emitirBoletaDia(dia, emitidaPor: usuario);
+    _boletasDia = await _repo.leerBoletasDia();
+    notifyListeners();
+    return boleta;
+  }
+
+  /// Cómo se pagaron las ventas de una boleta del día: «Efectivo» o
+  /// «Efectivo, Yape».
+  String mediosDeBoletaDia(BoletaDia boleta) {
+    final medios = <MedioPago>{};
+    for (final m in [..._movimientos, ..._anulados]) {
+      if (boleta.cubre(m.id)) medios.add(m.medio);
+    }
+    if (medios.isEmpty) return 'Varios';
+    final orden = medios.toList()..sort((a, b) => a.index.compareTo(b.index));
+    return orden.map((m) => m.etiqueta).join(', ');
+  }
+
+  /// Lo que va en la boleta de una venta: sus productos y sus servicios.
+  List<ItemComprobante> itemsDeBoleta(Movimiento m) => [
+    ...ItemComprobante.de(lineasDe(m.id), producto),
+    ...ItemComprobante.deServicios(m.servicios),
+  ];
+
   /// Cierra un mes que ya terminó (y con él, los anteriores).
   Future<CierreMes> cerrarMes(int anio, int mes) async {
+    _exigir(permisos.cierraMes, 'Solo el administrador cierra el mes.');
     final cierre = await _repo.cerrarMes(anio, mes, cerradoPor: usuario);
     _cierres = await _repo.leerCierres();
     notifyListeners();
@@ -224,6 +472,75 @@ class EstadoCaja extends ChangeNotifier {
     _idsAlertas = (alertas, ids);
     return ids;
   }
+
+  /// Los productos activos que todavía no tienen precio de venta: no se
+  /// pueden vender hasta que el administrador les ponga uno.
+  List<Mercaderia> get sinPrecio {
+    final catalogo = _catalogo;
+    final guardado = _sinPrecio;
+    if (guardado != null && identical(guardado.$1, catalogo)) {
+      return guardado.$2;
+    }
+    final lista = List<Mercaderia>.unmodifiable(
+      productosActivos.where((p) => !p.tienePrecio),
+    );
+    _sinPrecio = (catalogo, lista);
+    return lista;
+  }
+
+  (_Catalogo, List<Mercaderia>)? _sinPrecio;
+
+  /// Los productos activos con stock cuyo precio ya no cubre su costo
+  /// promedio más el IGV: pasa cuando una compra sube el costo y nadie
+  /// cambió el precio. Sólo se avisa; vender igual se puede.
+  List<Mercaderia> get precioBajo {
+    if (leerLineasAlmacen != null) return _armarPrecioBajo(kardex);
+    final almacen = _almacen;
+    final catalogo = _catalogo;
+    final guardado = _precioBajo;
+    if (guardado != null &&
+        identical(guardado.$1, almacen) &&
+        identical(guardado.$2, catalogo)) {
+      return guardado.$3;
+    }
+    final lista = _armarPrecioBajo(almacen.kardex);
+    _precioBajo = (almacen, catalogo, lista);
+    return lista;
+  }
+
+  (_DatosAlmacen, _Catalogo, List<Mercaderia>)? _precioBajo;
+
+  List<Mercaderia> _armarPrecioBajo(Kardex kardex) =>
+      List<Mercaderia>.unmodifiable([
+        for (final p in productosActivos)
+          if (p.precioVenta != null && _bajoElCosto(p, kardex)) p,
+      ]);
+
+  static bool _bajoElCosto(Mercaderia p, Kardex kardex) {
+    final saldo = kardex.saldo(p.id);
+    final costo = ReglasPrecio.costoUnitario(saldo.costo, saldo.cantidad);
+    return costo != null && ReglasPrecio.bajoElCosto(p.precioVenta!, costo);
+  }
+
+  /// Si el precio del producto está en [precioBajo].
+  bool tienePrecioBajo(String id) => _idsPrecioBajo.contains(id);
+
+  (List<Mercaderia>, Set<String>)? _idsBajos;
+  Set<String> get _idsPrecioBajo {
+    final bajos = precioBajo;
+    final guardado = _idsBajos;
+    if (guardado != null && identical(guardado.$1, bajos)) return guardado.$2;
+    final ids = {for (final p in bajos) p.id};
+    _idsBajos = (bajos, ids);
+    return ids;
+  }
+
+  /// Los productos que piden atención en el inventario: por reponer o sin
+  /// precio, cada uno una vez. Es el número del botón Inventario.
+  int get avisosInventario => {
+    for (final a in alertasInventario) a.producto.id,
+    for (final p in sinPrecio) p.id,
+  }.length;
 
   Mercaderia? producto(String id) => _catalogo.porId[id];
 
@@ -288,7 +605,7 @@ class EstadoCaja extends ChangeNotifier {
     String tipoExistencia = '01',
     String unidad = '07',
     int stockMinimo = 0,
-    int? precioSugerido,
+    int? precioVenta,
     bool activo = true,
     String? unidadCompra,
     int? factorCompra,
@@ -296,6 +613,13 @@ class EstadoCaja extends ChangeNotifier {
     String tipoOtro = '',
     String unidadOtra = '',
   }) async {
+    if (!permisos.ponePrecio) {
+      int? antes;
+      for (final m in _mercaderias) {
+        if (m.id == id) antes = m.precioVenta;
+      }
+      _exigir(precioVenta == antes, _soloPrecio);
+    }
     final guardado = await _repo.guardarProducto(
       id: id,
       nombre: nombre,
@@ -303,7 +627,7 @@ class EstadoCaja extends ChangeNotifier {
       tipoExistencia: tipoExistencia,
       unidad: unidad,
       stockMinimo: stockMinimo,
-      precioSugerido: precioSugerido,
+      precioVenta: precioVenta,
       activo: activo,
       unidadCompra: unidadCompra,
       factorCompra: factorCompra,
@@ -321,6 +645,14 @@ class EstadoCaja extends ChangeNotifier {
     ProductoPorImportar producto, {
     DateTime? fecha,
   }) async => (await importarProductos([producto], fecha: fecha)).single;
+
+  /// Pone o cambia el precio de venta (con IGV) de un producto.
+  Future<Mercaderia> cambiarPrecio(String id, int? precioVenta) async {
+    _exigir(permisos.ponePrecio, _soloPrecio);
+    final guardado = await _repo.cambiarPrecio(id, precioVenta);
+    _ponerProducto(guardado);
+    return guardado;
+  }
 
   void _ponerProducto(Mercaderia producto) {
     _mercaderias = [
@@ -375,6 +707,10 @@ class EstadoCaja extends ChangeNotifier {
     DateTime? fecha,
     void Function(int hechos, int total)? alAvanzar,
   }) async {
+    _exigir(
+      permisos.ponePrecio || filas.every((f) => f.precioVenta == null),
+      _soloPrecio,
+    );
     final guardados = await _repo.importarProductos(
       filas,
       fecha: fecha ?? DateTime.now(),
@@ -617,8 +953,35 @@ class EstadoCaja extends ChangeNotifier {
   EstimadoCaja? estimadoDe(Jornada caja) =>
       EstimadoCaja.de(caja, movimientosDeCaja(caja));
 
-  ResumenCajas resumenCajas(PeriodoCajas periodo) =>
-      ResumenCajas.de(cajas, periodo);
+  /// Las cajas de un período. El cajero ve sólo las de su ventana de días.
+  ResumenCajas resumenCajas(PeriodoCajas periodo) {
+    final p = permisos;
+    if (p.esAdministrador) return ResumenCajas.de(cajas, periodo);
+    final ahora = DateTime.now();
+    return ResumenCajas.de(
+      [
+        for (final c in cajas)
+          if (p.veFecha(c.abiertaEn, ahora)) c,
+      ],
+      periodo,
+      ahora: ahora,
+    );
+  }
+
+  /// Los períodos de «Tus cajas» que caben en lo que ve quien entró.
+  List<PeriodoCajas> get periodosCajas {
+    final p = permisos;
+    if (!p.esCajero) return PeriodoCajas.values;
+    return switch (p.ventana) {
+      VentanaCajero.hoy => const [PeriodoCajas.hoy],
+      VentanaCajero.semana => const [PeriodoCajas.hoy, PeriodoCajas.semana],
+      VentanaCajero.mes => const [
+        PeriodoCajas.hoy,
+        PeriodoCajas.semana,
+        PeriodoCajas.mes,
+      ],
+    };
+  }
 
   /// El efectivo del negocio tal como se contó, o null si falta contarlo.
   FondoNegocio? get fondo => _fondo;
@@ -632,11 +995,19 @@ class EstadoCaja extends ChangeNotifier {
 
   /// Guarda el primer conteo del efectivo del negocio.
   Future<FondoNegocio> contarFondo(Conteo conteo, {required String usuario}) {
+    _exigir(
+      permisos.cuentaFondo,
+      'El efectivo del negocio lo cuenta el administrador.',
+    );
     return _conFondo(_repo.contarFondo(conteo: conteo, usuario: usuario));
   }
 
   /// Corrige el conteo del efectivo del negocio, si se contó mal.
   Future<FondoNegocio> corregirFondo(Conteo conteo, {required String usuario}) {
+    _exigir(
+      permisos.cuentaFondo,
+      'El conteo del efectivo del negocio lo corrige el administrador.',
+    );
     return _conFondo(_repo.corregirFondo(conteo: conteo, usuario: usuario));
   }
 
@@ -676,8 +1047,12 @@ class EstadoCaja extends ChangeNotifier {
   /// para que la lista y el contador de resultados nunca se contradigan.
   List<Movimiento> get historial {
     final texto = filtroTexto.trim().toLowerCase();
+    // El cajero ve lo que registró él y sólo por los días que le dieron.
+    final p = permisos;
+    final ahora = DateTime.now();
 
     return _movimientos.where((m) {
+      if (!p.alcanza(m, ahora)) return false;
       if (filtroTipo != null && m.tipo != filtroTipo) return false;
       if (filtroCategoriaId != null && m.categoriaId != filtroCategoriaId) {
         return false;
@@ -814,6 +1189,8 @@ class EstadoCaja extends ChangeNotifier {
       _movimientos = await _repo.listar();
       _anulados = await _repo.listarAnulados();
       _cierres = await _repo.leerCierres();
+      _boletasDia = await _repo.leerBoletasDia();
+      _usuarios = await _repo.leerUsuarios();
       _negocio = await _repo.leerNegocio();
       _jornadas = await _repo.leerJornadas();
       _fondo = await _repo.leerFondo();
@@ -826,9 +1203,20 @@ class EstadoCaja extends ChangeNotifier {
   }
 
   Future<void> guardarNegocio(Negocio negocio) async {
+    _exigir(
+      permisos.editaNegocio,
+      'Solo el administrador cambia los datos del negocio.',
+    );
     await _repo.guardarNegocio(negocio);
     _negocio = negocio;
     notifyListeners();
+  }
+
+  /// La ganancia que se sugiere al poner precios, en porcentaje.
+  Future<void> cambiarMargenGanancia(int margen) async {
+    _exigir(permisos.ponePrecio, _soloPrecio);
+    if (margen == _negocio.margenGanancia) return;
+    await guardarNegocio(_negocio.copiarCon(margenGanancia: margen));
   }
 
   /// Deja un nombre como responsable de caja de aquí en adelante.
@@ -935,6 +1323,10 @@ class EstadoCaja extends ChangeNotifier {
     required String cuenta,
     bool afectoIgv = false,
   }) async {
+    _exigir(
+      permisos.creaCategorias,
+      'Solo el administrador agrega categorías.',
+    );
     final nueva = await _repo.agregarCategoria(
       etiqueta: etiqueta,
       tipo: tipo,
@@ -972,7 +1364,16 @@ class EstadoCaja extends ChangeNotifier {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
   }) async {
+    _revisarPermisos(
+      tipo: tipo,
+      categoriaId: categoriaId,
+      medio: medio,
+      fecha: fecha,
+    );
     // El efectivo entra y sale de la caja del día: sin una abierta no hay
     // dónde ponerlo. El formulario ya no deja seguir; esto es la segunda
     // barrera. Los ajustes de un cierre no pasan por acá.
@@ -1008,11 +1409,16 @@ class EstadoCaja extends ChangeNotifier {
       comprobante: comprobante,
       exportacion: exportacion,
       sinIgv: sinIgv,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      clienteFiado: clienteFiado,
       registradoPor: usuario,
     );
     if (lineas.isNotEmpty) _lineas = await _repo.leerLineasAlmacen();
 
-    ultimoMedio = medio;
+    // El fiado no es un medio para proponer la próxima vez: sólo se ofrece
+    // al cobrar.
+    if (medio != MedioPago.fiado) ultimoMedio = medio;
     reciboPorDefecto = conRecibo;
     if (tipo == Tipo.entro) {
       ultimaCategoriaIngreso = categoriaId;
@@ -1057,7 +1463,11 @@ class EstadoCaja extends ChangeNotifier {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
   }) async {
+    _exigir(permisos.anula, _soloAnula);
     if (medio == MedioPago.efectivo && cajaAbierta == null) {
       throw ArgumentError(
         'La caja está cerrada: ábrela en "Arqueo de caja" para registrar en '
@@ -1091,6 +1501,9 @@ class EstadoCaja extends ChangeNotifier {
       comprobante: comprobante,
       exportacion: exportacion,
       sinIgv: sinIgv,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      clienteFiado: clienteFiado,
       registradoPor: usuario,
     );
     _lineas = await _repo.leerLineasAlmacen();
@@ -1150,13 +1563,43 @@ class EstadoCaja extends ChangeNotifier {
     return null;
   }
 
+  /// Lo que el formulario ya no ofrece a cada rol, revisado otra vez antes
+  /// de guardar: la pantalla no es la única barrera.
+  void _revisarPermisos({
+    required Tipo tipo,
+    required String categoriaId,
+    required MedioPago medio,
+    required DateTime fecha,
+  }) {
+    final p = permisos;
+    _exigir(
+      p.usaCaja,
+      'Tu usuario no registra plata: eso lo hacen el cajero y el '
+      'administrador.',
+    );
+    _exigir(
+      p.usaCategoria(Categoria.porId(categoriaId)),
+      'Eso lo registra el administrador.',
+    );
+    _exigir(
+      p.usaMedio(tipo, medio),
+      'Los gastos se pagan en efectivo, con la plata de la caja.',
+    );
+    _exigir(
+      p.cambiaFecha || _mismoDia(fecha, DateTime.now()),
+      'Solo el administrador registra con otra fecha.',
+    );
+  }
+
   Future<void> eliminar(Movimiento m) async {
+    _exigir(permisos.anula, _soloAnula);
     await _repo.eliminar(m);
     _movimientos = _movimientos.where((x) => x.id != m.id).toList();
     notifyListeners();
   }
 
   Future<void> deshacerEliminacion(Movimiento m) async {
+    _exigir(permisos.anula, _soloAnula);
     final restaurado = await _repo.restaurar(m);
     _movimientos = [restaurado, ..._movimientos.where((x) => x.id != m.id)]
       ..sort((a, b) => b.fecha.compareTo(a.fecha));

@@ -8,8 +8,10 @@ import '../core/tema.dart';
 import '../dominio/boleta.dart';
 import '../dominio/enums.dart';
 import '../dominio/negocio.dart';
+import '../dominio/usuario.dart';
 import '../estado/estado_caja.dart';
 import 'arqueo/arqueo_pagina.dart';
+import 'atender/atender_pagina.dart';
 import 'dashboard/dashboard_pagina.dart';
 import 'formatos/formatos_pagina.dart';
 import 'historial/acciones_movimiento.dart';
@@ -23,6 +25,8 @@ import 'shell/encabezado.dart';
 import 'negocio/negocio_pagina.dart';
 import 'shell/secciones.dart';
 import 'inventario/inventario_ventana.dart';
+import 'usuarios/clave_dialogo.dart';
+import 'usuarios/usuarios_ventana.dart';
 
 /// Ancho a partir del cual se usa la disposición de escritorio.
 const _anchoEscritorio = 900.0;
@@ -34,10 +38,24 @@ const _anchoEscritorio = 900.0;
 /// desde el botón del encabezado, y los botones flotan abajo. Las dos
 /// cumplen lo mismo del §4.1 —dos botones directos, siempre a la vista—, cada
 /// una donde queda natural en su plataforma.
+///
+/// Lo que se ofrece depende del rol: el administrador ve todo; el cajero, su
+/// caja y lo que registró; el almacenero entra directo al inventario.
 class Inicio extends StatefulWidget {
-  const Inicio({super.key, required this.usuario, required this.onSalir});
+  const Inicio({
+    super.key,
+    this.usuario = '',
+    this.sesion,
+    required this.onSalir,
+  });
 
+  /// El nombre de quien entró, cuando no es un usuario de la app (las
+  /// pruebas): entra como administrador.
   final String usuario;
+
+  /// La cuenta de quien entró, con su rol.
+  final Usuario? sesion;
+
   final VoidCallback onSalir;
 
   @override
@@ -45,7 +63,14 @@ class Inicio extends StatefulWidget {
 }
 
 class _InicioState extends State<Inicio> {
-  int _seccion = Seccion.iResumen;
+  /// Empieza en la primera sección que ve quien entró.
+  late int _seccion;
+
+  /// Cómo se llama quien entró: para saludarlo.
+  String get _nombre => widget.sesion?.nombre ?? widget.usuario;
+
+  /// Con qué firma lo que registra: su usuario, que no cambia.
+  String get _firma => widget.sesion?.usuario ?? widget.usuario;
 
   /// La barra lateral plegada a sólo íconos. Se recuerda mientras la app
   /// está abierta: quien la plegó para ganar espacio no quiere que vuelva a
@@ -67,6 +92,11 @@ class _InicioState extends State<Inicio> {
 
   void _abrirInventario() => InventarioVentana.abrir(context);
 
+  /// El mostrador: se tocan los productos y se cobra. Si hay que abrir la
+  /// caja para cobrar en efectivo, se cierra «Atender» y se va al arqueo.
+  void _atender() =>
+      AtenderPagina.abrir(context, onAbrirCaja: () => _irA(Seccion.iArqueo));
+
   void _abrirInventarioDesdeMenu() {
     _armazon.currentState?.closeEndDrawer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -86,7 +116,15 @@ class _InicioState extends State<Inicio> {
   @override
   void initState() {
     super.initState();
-    context.read<EstadoCaja>().usuario = widget.usuario;
+    final estado = context.read<EstadoCaja>();
+    final sesion = widget.sesion;
+    if (sesion != null) {
+      estado.iniciarSesion(sesion);
+    } else {
+      estado.usuario = widget.usuario;
+    }
+    final visibles = Seccion.visiblesPara(estado.permisos);
+    _seccion = visibles.isEmpty ? Seccion.iResumen : visibles.first;
     // La primera carga se dispara después del primer frame para que la
     // pantalla aparezca con su esqueleto en vez de quedarse en blanco.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -98,7 +136,7 @@ class _InicioState extends State<Inicio> {
     Seccion.iResumen => DashboardPagina(
       onIrA: (i) => setState(() => _seccion = i),
     ),
-    Seccion.iArqueo => ArqueoPagina(usuario: widget.usuario),
+    Seccion.iArqueo => ArqueoPagina(usuario: _firma),
     Seccion.iCajaYBancos => const MayorPagina(),
     Seccion.iHistorial => const HistorialPagina(),
     Seccion.iReportes => const ReportesPagina(),
@@ -107,14 +145,32 @@ class _InicioState extends State<Inicio> {
   };
 
   /// El Resumen no se titula "Resumen": saluda. Es lo primero que se ve al
-  /// entrar y es donde más se nota que la app habla con alguien.
+  /// entrar y es donde más se nota que la app habla con alguien. El cajero
+  /// entra al arqueo, y es ahí donde se le saluda.
   (String, String) get _textosEncabezado {
     final seccion = Seccion.todas[_seccion];
+    final permisos = context.read<EstadoCaja>().permisos;
+    if (_seccion == Seccion.iArqueo && !permisos.veLibros) {
+      return (
+        '${Saludo.porHora()}, $_nombre',
+        'Abre tu caja, atiende y ciérrala contando',
+      );
+    }
     if (_seccion != Seccion.iResumen) return (seccion.etiqueta, seccion.bajada);
 
     final mes = Formato.mes(DateTime.now());
-    return ('${Saludo.porHora()}, ${widget.usuario}', 'Así va tu caja en $mes');
+    return ('${Saludo.porHora()}, $_nombre', 'Así va tu caja en $mes');
   }
+
+  /// Lo que va en el menú del usuario, según lo que puede hacer.
+  VoidCallback? _datosDelNegocio(Permisos p) =>
+      p.editaNegocio ? () => NegocioPagina.abrir(context) : null;
+
+  VoidCallback? _usuarios(Permisos p) =>
+      p.administraUsuarios ? () => UsuariosVentana.abrir(context) : null;
+
+  VoidCallback? get _cambiarClave =>
+      widget.sesion == null ? null : () => ClaveDialogo.abrir(context);
 
   Future<void> _registrar(Tipo tipo) async {
     final mensajero = ScaffoldMessenger.of(context);
@@ -199,8 +255,32 @@ class _InicioState extends State<Inicio> {
         ),
       );
     }
+    final permisos = estado.permisos;
+
+    // El almacenero no toca la caja: su pantalla es el inventario, con su
+    // menú de usuario en lugar del botón para volver a Mi Caja.
+    if (!permisos.usaCaja) {
+      return Scaffold(
+        backgroundColor: Tokens.superficie,
+        body: SafeArea(
+          bottom: false,
+          child: InventarioVentana(
+            alFinal: MenuUsuario(
+              nombre: _nombre,
+              rol: widget.sesion?.rol.etiqueta,
+              onSalir: widget.onSalir,
+              onCambiarClave: _cambiarClave,
+              compacto: MediaQuery.sizeOf(context).width < 720,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final secciones = Seccion.visiblesPara(permisos);
     final esEscritorio = MediaQuery.sizeOf(context).width >= _anchoEscritorio;
     final (titulo, bajada) = _textosEncabezado;
+    final onInventario = permisos.veInventario ? _abrirInventario : null;
 
     // Al cambiar de sección la página entra con un fundido corto. Sin esto el
     // cambio es un salto seco, y es de las cosas que hacen sentir fría a una
@@ -233,8 +313,10 @@ class _InicioState extends State<Inicio> {
           ? BarraLateral.anchoPlegada
           : BarraLateral.ancho;
       // Poco lugar para el encabezado: ventana chica o texto de Windows
-      // agrandado. Los botones y el usuario se compactan.
-      final estrecho = MediaQuery.sizeOf(context).width - anchoBarra < 860;
+      // agrandado. Con Atender, Entró, Salió e Inventario el saludo necesita
+      // unos 1100 px para no cortarse; con menos, los botones y el usuario
+      // se compactan (una pantalla de 1280 con la barra abierta, por ej.).
+      final estrecho = MediaQuery.sizeOf(context).width - anchoBarra < 1100;
 
       // Ctrl+B pliega y despliega la barra, como en los editores: quien la
       // usa seguido no tiene que ir a buscar el botón con el mouse.
@@ -255,6 +337,8 @@ class _InicioState extends State<Inicio> {
                       onSeleccionar: _irA,
                       resumen: estado.resumen,
                       plegada: _barraPlegada,
+                      secciones: secciones,
+                      conEstadoDelMes: permisos.veLibros,
                     ),
                     Expanded(
                       child: Column(
@@ -262,14 +346,22 @@ class _InicioState extends State<Inicio> {
                           Encabezado(
                             titulo: titulo,
                             bajada: bajada,
-                            usuario: widget.usuario,
+                            usuario: _nombre,
+                            rol: widget.sesion?.rol.etiqueta,
                             onSalir: widget.onSalir,
-                            onPerfil: () => NegocioPagina.abrir(context),
-                            onInventario: _abrirInventario,
-                            alertasInventario: estado.alertasInventario.length,
+                            onPerfil: _datosDelNegocio(permisos),
+                            onUsuarios: _usuarios(permisos),
+                            onCambiarClave: _cambiarClave,
+                            onInventario: onInventario,
+                            alertasInventario: estado.avisosInventario,
                             estrecho: estrecho,
                             elevado: _desplazado,
                             acciones: [
+                              _BotonRegistro.atender(
+                                compacto: estrecho,
+                                onPressed: _atender,
+                              ),
+                              const SizedBox(width: 10),
                               _BotonRegistro(
                                 tipo: Tipo.entro,
                                 compacto: estrecho,
@@ -317,12 +409,15 @@ class _InicioState extends State<Inicio> {
             Encabezado(
               titulo: titulo,
               bajada: bajada,
-              usuario: widget.usuario,
+              usuario: _nombre,
+              rol: widget.sesion?.rol.etiqueta,
               onSalir: widget.onSalir,
-              onPerfil: () => NegocioPagina.abrir(context),
+              onPerfil: _datosDelNegocio(permisos),
+              onUsuarios: _usuarios(permisos),
+              onCambiarClave: _cambiarClave,
               compacto: true,
-              onInventario: _abrirInventario,
-              alertasInventario: estado.alertasInventario.length,
+              onInventario: onInventario,
+              alertasInventario: estado.avisosInventario,
               alFinal: _BotonMenu(
                 onTap: () => _armazon.currentState?.openEndDrawer(),
               ),
@@ -345,15 +440,22 @@ class _InicioState extends State<Inicio> {
           seleccionada: _seccion,
           resumen: estado.resumen,
           enMenu: true,
-          onInventario: _abrirInventarioDesdeMenu,
-          alertasInventario: estado.alertasInventario.length,
+          secciones: secciones,
+          conEstadoDelMes: permisos.veLibros,
+          onInventario: permisos.veInventario
+              ? _abrirInventarioDesdeMenu
+              : null,
+          alertasInventario: estado.avisosInventario,
           onSeleccionar: (i) {
             _armazon.currentState?.closeEndDrawer();
             _irA(i);
           },
         ),
       ),
-      floatingActionButton: _BotonesFlotantes(onRegistrar: _registrar),
+      floatingActionButton: _BotonesFlotantes(
+        onRegistrar: _registrar,
+        onAtender: _atender,
+      ),
     );
   }
 }
@@ -382,23 +484,31 @@ class _BotonMenu extends StatelessWidget {
   }
 }
 
-/// Botón de registro para el encabezado de escritorio.
+/// Botón de registro para el encabezado de escritorio: Entró, Salió y,
+/// antes que ellos, «Atender», que es lo que más se usa en una tienda.
 class _BotonRegistro extends StatelessWidget {
   const _BotonRegistro({
-    required this.tipo,
+    required Tipo this.tipo,
     required this.onPressed,
     this.compacto = false,
   });
 
-  final Tipo tipo;
+  const _BotonRegistro.atender({required this.onPressed, this.compacto = false})
+    : tipo = null;
+
+  /// Null en «Atender».
+  final Tipo? tipo;
   final VoidCallback onPressed;
   final bool compacto;
 
   @override
   Widget build(BuildContext context) {
-    final entro = tipo == Tipo.entro;
-
-    final color = entro ? Tokens.entro : Tokens.salio;
+    final tipo = this.tipo;
+    final color = switch (tipo) {
+      null => Tokens.marca,
+      Tipo.entro => Tokens.entro,
+      Tipo.salio => Tokens.salio,
+    };
 
     return FilledButton.icon(
       onPressed: onPressed,
@@ -422,48 +532,70 @@ class _BotonRegistro extends StatelessWidget {
             ),
             shadowColor: WidgetStatePropertyAll(color.withValues(alpha: 0.45)),
           ),
-      icon: Icon(
-        entro ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
-        size: 19,
-      ),
-      label: Text(tipo.etiqueta),
+      icon: Icon(switch (tipo) {
+        null => Icons.point_of_sale_rounded,
+        Tipo.entro => Icons.arrow_upward_rounded,
+        Tipo.salio => Icons.arrow_downward_rounded,
+      }, size: 19),
+      label: Text(tipo?.etiqueta ?? 'Atender'),
     );
   }
 }
 
-/// Los dos botones flotantes del celular.
+/// Los botones flotantes del celular.
 ///
-/// Dos y no uno: el usuario dice de entrada si entró o salió plata (§4.1). Un
-/// solo botón "+" obligaría a elegir el signo dentro del formulario.
+/// Entró y Salió van juntos: el usuario dice de entrada si entró o salió
+/// plata (§4.1). Debajo, a mano del pulgar y del ancho de los dos, «Atender»,
+/// que es lo que más se usa en el mostrador.
 class _BotonesFlotantes extends StatelessWidget {
-  const _BotonesFlotantes({required this.onRegistrar});
+  const _BotonesFlotantes({required this.onRegistrar, required this.onAtender});
 
   final Future<void> Function(Tipo) onRegistrar;
+  final VoidCallback onAtender;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        FloatingActionButton.extended(
-          heroTag: 'salio',
-          onPressed: () => onRegistrar(Tipo.salio),
-          backgroundColor: Tokens.salio,
-          foregroundColor: Colors.white,
-          icon: const Icon(Icons.arrow_downward_rounded),
-          label: const Text('Salió'),
-        ),
-        const SizedBox(height: 10),
-        FloatingActionButton.extended(
-          heroTag: 'entro',
-          onPressed: () => onRegistrar(Tipo.entro),
-          backgroundColor: Tokens.entro,
-          foregroundColor: Colors.white,
-          icon: const Icon(Icons.arrow_upward_rounded),
-          label: const Text('Entró'),
-        ),
-      ],
+    return IntrinsicWidth(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FloatingActionButton.extended(
+                  heroTag: 'salio',
+                  onPressed: () => onRegistrar(Tipo.salio),
+                  backgroundColor: Tokens.salio,
+                  foregroundColor: Colors.white,
+                  icon: const Icon(Icons.arrow_downward_rounded),
+                  label: const Text('Salió'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FloatingActionButton.extended(
+                  heroTag: 'entro',
+                  onPressed: () => onRegistrar(Tipo.entro),
+                  backgroundColor: Tokens.entro,
+                  foregroundColor: Colors.white,
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                  label: const Text('Entró'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.extended(
+            heroTag: 'atender',
+            onPressed: onAtender,
+            backgroundColor: Tokens.marca,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.point_of_sale_rounded),
+            label: const Text('Atender'),
+          ),
+        ],
+      ),
     );
   }
 }

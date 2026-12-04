@@ -1,12 +1,15 @@
 import 'package:uuid/uuid.dart';
 
+import '../../core/formato.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/banco.dart';
 import '../../dominio/boleta.dart';
+import '../../dominio/boleta_dia.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/cierre_mes.dart';
 import '../../dominio/efectivo.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/fiado.dart';
 import '../../dominio/fondo.dart';
 import '../../dominio/igv.dart';
 import '../../dominio/importe.dart';
@@ -16,6 +19,10 @@ import '../../dominio/mercaderia.dart';
 import '../../dominio/movimiento.dart';
 import '../../dominio/negocio.dart';
 import '../../dominio/reglas_mercaderia.dart';
+import '../../dominio/servicio.dart';
+import '../../dominio/tablas_sunat.dart';
+import '../../dominio/usuario.dart';
+import '../local/boleta_dia_dao.dart';
 import '../local/categoria_dao.dart';
 import '../local/cierre_dao.dart';
 import '../local/fondo_dao.dart';
@@ -24,6 +31,7 @@ import '../local/kardex_dao.dart';
 import '../local/mercaderia_dao.dart';
 import '../local/movimiento_dao.dart';
 import '../local/negocio_dao.dart';
+import '../local/usuario_dao.dart';
 import '../remoto/fuente_remota.dart';
 import '../remoto/fuente_remota_nula.dart';
 
@@ -47,6 +55,8 @@ class RepositorioMovimientos {
     MercaderiaDao? mercaderiaDao,
     KardexDao? kardexDao,
     CierreDao? cierreDao,
+    BoletaDiaDao? boletaDiaDao,
+    UsuarioDao? usuarioDao,
     FuenteRemota? remoto,
   }) : _dao = dao ?? MovimientoDao(),
        _negocioDao = negocioDao ?? NegocioDao(),
@@ -56,6 +66,8 @@ class RepositorioMovimientos {
        _mercaderiaDao = mercaderiaDao ?? MercaderiaDao(database: dao?.database),
        _kardexDao = kardexDao ?? KardexDao(database: dao?.database),
        _cierreDao = cierreDao ?? CierreDao(database: dao?.database),
+       _boletaDiaDao = boletaDiaDao ?? BoletaDiaDao(database: dao?.database),
+       _usuarioDao = usuarioDao ?? UsuarioDao(database: dao?.database),
        _remoto = remoto ?? const FuenteRemotaNula();
 
   final MovimientoDao _dao;
@@ -67,6 +79,8 @@ class RepositorioMovimientos {
   final MercaderiaDao _mercaderiaDao;
   final KardexDao _kardexDao;
   final CierreDao _cierreDao;
+  final BoletaDiaDao _boletaDiaDao;
+  final UsuarioDao _usuarioDao;
 
   static const _uuid = Uuid();
 
@@ -77,6 +91,139 @@ class RepositorioMovimientos {
 
   static String? _limpio(String? texto) =>
       texto == null || texto.trim().isEmpty ? null : texto.trim();
+
+  // --- Usuarios ---
+
+  /// Todos, también los desactivados, en el orden en que se crearon. La
+  /// demo web lo reemplaza, como los otros dos de abajo.
+  Future<List<Usuario>> leerUsuarios() => _usuarioDao.listar();
+
+  Future<void> insertarUsuario(Usuario usuario) =>
+      _usuarioDao.insertar(usuario);
+
+  Future<void> actualizarUsuario(Usuario usuario) =>
+      _usuarioDao.actualizar(usuario);
+
+  /// La cuenta de quien quiere entrar, si el usuario existe y la contraseña
+  /// coincide. Una cuenta desactivada también se devuelve: quien entra
+  /// decide qué decirle.
+  Future<Usuario?> verificarUsuario(String usuario, String clave) async {
+    final buscado = ReglasUsuario.normalizar(usuario);
+    for (final u in await leerUsuarios()) {
+      if (u.usuario == buscado) {
+        return Clave.coincide(clave, u.clave) ? u : null;
+      }
+    }
+    // Se hace la misma cuenta aunque el usuario no exista: así la respuesta
+    // tarda lo mismo y no delata qué usuarios hay.
+    Clave.coincide(clave, Clave.deFabrica);
+    return null;
+  }
+
+  /// Un usuario nuevo, que al entrar por primera vez elige su contraseña.
+  Future<Usuario> crearUsuario({
+    required String nombre,
+    required String usuario,
+    required String clave,
+    required Rol rol,
+    VentanaCajero ventana = VentanaCajero.hoy,
+    String? creadoPor,
+  }) async {
+    final todos = await leerUsuarios();
+    final problema =
+        ReglasUsuario.problemaNombre(nombre) ??
+        ReglasUsuario.problemaUsuario(usuario, todos) ??
+        Clave.problema(clave);
+    if (problema != null) throw ArgumentError(problema);
+    final nuevo = Usuario(
+      id: _uuid.v4(),
+      usuario: ReglasUsuario.normalizar(usuario),
+      nombre: nombre.trim(),
+      rol: rol,
+      clave: Clave.huella(clave),
+      creadoEn: _alMilisegundo(DateTime.now()),
+      ventana: ventana,
+      cambiarClave: true,
+      creadoPor: _limpio(creadoPor),
+    );
+    await insertarUsuario(nuevo);
+    return nuevo;
+  }
+
+  /// Cambia el nombre, el rol, la ventana o si puede entrar. El usuario con
+  /// que se entra no cambia: es el «registrado por» de lo que anotó.
+  Future<Usuario> cambiarUsuario(
+    String id, {
+    String? nombre,
+    Rol? rol,
+    VentanaCajero? ventana,
+    bool? activo,
+  }) async {
+    final todos = await leerUsuarios();
+    final anterior = _usuarioPorId(todos, id);
+    if (nombre != null) {
+      final problema = ReglasUsuario.problemaNombre(nombre);
+      if (problema != null) throw ArgumentError(problema);
+    }
+    final cambiado = anterior.copiarCon(
+      nombre: nombre?.trim(),
+      rol: rol,
+      ventana: ventana,
+      activo: activo,
+    );
+    final problema = ReglasUsuario.problemaAdministradores(todos, cambiado);
+    if (problema != null) throw ArgumentError(problema);
+    await actualizarUsuario(cambiado);
+    return cambiado;
+  }
+
+  /// El administrador le pone una contraseña nueva a quien olvidó la suya.
+  /// Al entrar, esa persona elige otra.
+  Future<Usuario> restablecerClave(String id, String clave) async {
+    final problema = Clave.problema(clave);
+    if (problema != null) throw ArgumentError(problema);
+    final anterior = _usuarioPorId(await leerUsuarios(), id);
+    final cambiado = anterior.copiarCon(
+      clave: Clave.huella(clave),
+      cambiarClave: true,
+    );
+    await actualizarUsuario(cambiado);
+    return cambiado;
+  }
+
+  /// Cada uno cambia la suya y para eso escribe la actual. No hace falta
+  /// cuando la puso el administrador y la persona está eligiendo la propia
+  /// al entrar: la acaba de escribir para entrar.
+  Future<Usuario> cambiarClave(
+    String id, {
+    String? actual,
+    required String nueva,
+  }) async {
+    final anterior = _usuarioPorId(await leerUsuarios(), id);
+    if (actual != null || !anterior.cambiarClave) {
+      if (actual == null || !Clave.coincide(actual, anterior.clave)) {
+        throw ArgumentError('La contraseña actual no es esa.');
+      }
+    }
+    final problema = Clave.problema(nueva);
+    if (problema != null) throw ArgumentError(problema);
+    if (Clave.coincide(nueva, anterior.clave)) {
+      throw ArgumentError('La nueva tiene que ser distinta de la que tenías.');
+    }
+    final cambiado = anterior.copiarCon(
+      clave: Clave.huella(nueva),
+      cambiarClave: false,
+    );
+    await actualizarUsuario(cambiado);
+    return cambiado;
+  }
+
+  static Usuario _usuarioPorId(List<Usuario> todos, String id) {
+    for (final u in todos) {
+      if (u.id == id) return u;
+    }
+    throw ArgumentError('Ese usuario no existe.');
+  }
 
   // --- Productos ---
 
@@ -103,7 +250,7 @@ class RepositorioMovimientos {
     String tipoExistencia = '01',
     String unidad = '07',
     int stockMinimo = 0,
-    int? precioSugerido,
+    int? precioVenta,
     bool activo = true,
     String? unidadCompra,
     int? factorCompra,
@@ -132,7 +279,7 @@ class RepositorioMovimientos {
       tipoExistencia: tipoExistencia,
       unidad: unidad,
       stockMinimo: stockMinimo,
-      precioSugerido: precioSugerido,
+      precioVenta: precioVenta,
       activo: activo,
       unidadCompra: _limpio(unidadCompra),
       factorCompra: factorCompra,
@@ -152,6 +299,21 @@ class RepositorioMovimientos {
     } else {
       await actualizarProducto(limpio);
     }
+    return limpio;
+  }
+
+  /// Cambia sólo el precio de venta (con IGV) de un producto; lo demás
+  /// queda igual. Null lo deja sin precio, y sin precio no se vende.
+  Future<Mercaderia> cambiarPrecio(String id, int? precioVenta) async {
+    final existentes = await leerMercaderias();
+    final anterior = existentes.where((m) => m.id == id).firstOrNull;
+    if (anterior == null) throw ArgumentError('El producto no existe.');
+    final limpio = ReglasMercaderia.validarProducto(
+      anterior.copiarCon(precioVenta: precioVenta),
+      otros: existentes,
+      anterior: anterior,
+    );
+    await actualizarProducto(limpio);
     return limpio;
   }
 
@@ -224,7 +386,7 @@ class RepositorioMovimientos {
             tipoOtro: fila.tipoOtro,
             unidad: fila.unidad,
             unidadOtra: fila.unidadOtra,
-            precioSugerido: fila.precioVenta,
+            precioVenta: fila.precioVenta,
             unidadCompra: _limpio(fila.unidadCompra),
             factorCompra: fila.factorCompra,
             unidadFactura: fila.unidadFactura ?? '',
@@ -627,6 +789,10 @@ class RepositorioMovimientos {
   /// mercadería y el costo escrito. En una venta o un adelanto, además, se
   /// asigna el tipo, la serie y el número de comprobante. El stock lo revisa
   /// [revisarStock].
+  ///
+  /// Una venta puede llevar también servicios: los productos y los servicios
+  /// suman juntos el valor sin IGV. Si sólo lleva servicios, no toca el
+  /// almacén y su costo es cero.
   Future<ProductosDelMovimiento> prepararProductos({
     required String categoriaId,
     required int baseCentavos,
@@ -640,14 +806,37 @@ class RepositorioMovimientos {
     int? costoCentavos,
     String? registradoPor,
     String? reemplaza,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
   }) async {
     final venta = categoriaId == Categoria.ventas.id;
     if (exportacion && !venta) {
       throw ArgumentError('Solo una venta puede ser de exportación.');
     }
+    if (servicios.isNotEmpty && !venta) {
+      throw ArgumentError('Solo una venta lleva servicios.');
+    }
+    var totalServicios = 0;
+    for (final s in servicios) {
+      if (s.descripcion.trim().isEmpty) {
+        throw ArgumentError('Un servicio no tiene nombre.');
+      }
+      if (s.importe <= 0 || s.importe > Importe.maximoCentavos) {
+        throw ArgumentError('Revisa cuánto cobras por ${s.descripcion}.');
+      }
+      totalServicios += s.importe;
+    }
+    if (totalServicios > baseCentavos) {
+      throw ArgumentError('Los servicios suman más que la venta.');
+    }
+    final nombresServicios = [for (final s in servicios) s.descripcion.trim()];
     var doc = comprobante?.limpio;
     var numerar = false;
-    if (ReglasMercaderia.emiteComprobante(categoriaId) && doc == null) {
+    if (sinComprobante) {
+      if (doc != null) {
+        throw ArgumentError('Una venta sin comprobante no lleva número.');
+      }
+    } else if (ReglasMercaderia.emiteComprobante(categoriaId) && doc == null) {
       doc = ReglasMercaderia.comprobanteDeVenta(
         documentoCliente: documentoCliente,
         exportacion: exportacion,
@@ -666,6 +855,28 @@ class RepositorioMovimientos {
       }
     }
 
+    if (lineas.isEmpty && servicios.isNotEmpty) {
+      if (mercaderiaId != null || (costoCentavos ?? 0) != 0) {
+        throw ArgumentError('Un servicio no sale del almacén: no lleva costo.');
+      }
+      if (totalServicios != baseCentavos) {
+        throw ArgumentError(
+          'Los servicios suman ${Formato.soles(totalServicios / 100)} y el '
+          'valor sin IGV es ${Formato.soles(baseCentavos / 100)}: tienen que '
+          'ser iguales.',
+        );
+      }
+      return ProductosDelMovimiento(
+        costoCentavos: 0,
+        nombre: ReglasMercaderia.descripcionDe(
+          nombresServicios,
+          conServicios: true,
+        ),
+        comprobante: doc,
+        numerarComprobante: numerar,
+      );
+    }
+
     if (lineas.isEmpty) {
       if (ReglasMercaderia.exigirLineas &&
           categoriaId == Categoria.mercaderia.id) {
@@ -681,7 +892,7 @@ class RepositorioMovimientos {
       if (ReglasMercaderia.exigirLineas && venta && !servicio) {
         throw ArgumentError(
           'Las ventas de mercadería requieren productos y cantidades. '
-          'Usa "No es mercadería" solamente para servicios.',
+          'Usa «Es un servicio» solamente para servicios.',
         );
       }
       final costo = servicio ? 0 : costoCentavos;
@@ -708,7 +919,7 @@ class RepositorioMovimientos {
     final enStock = ReglasMercaderia.validarLineas(
       categoriaId: categoriaId,
       lineas: lineas,
-      baseCentavos: baseCentavos,
+      baseCentavos: baseCentavos - totalServicios,
       productos: productos,
     );
     if (venta) {
@@ -747,7 +958,8 @@ class RepositorioMovimientos {
     return ProductosDelMovimiento(
       nombre: ReglasMercaderia.descripcionDe([
         for (final l in lineas) productos[l.mercaderiaId]!.nombre,
-      ]),
+        ...nombresServicios,
+      ], conServicios: nombresServicios.isNotEmpty),
       comprobante: doc,
       numerarComprobante: numerar,
       lineas: enStock,
@@ -767,6 +979,15 @@ class RepositorioMovimientos {
         throw ArgumentError(
           'Ya hay una venta con el comprobante ${doc.texto}: '
           'los números no se repiten.',
+        );
+      }
+    }
+    if (doc.tipo != TablasSunat.boleta) return;
+    final numero = int.tryParse(doc.numero);
+    for (final b in await leerBoletasDia()) {
+      if (b.serie == doc.serie && b.numero == numero) {
+        throw ArgumentError(
+          '${doc.texto} es una boleta del día: los números no se repiten.',
         );
       }
     }
@@ -850,6 +1071,26 @@ class RepositorioMovimientos {
 
   Future<Movimiento> validarEdicionMercaderia(Movimiento movimiento) async {
     final anteriores = await listar();
+    Movimiento? previo;
+    for (final m in anteriores) {
+      if (m.id == movimiento.id) previo = m;
+    }
+    // Con servicios, el monto es la suma de ellos (y de sus productos): se
+    // corrige anulando y volviendo a registrar.
+    if (previo != null && previo.servicios.isNotEmpty) {
+      if (previo.centavos != movimiento.centavos ||
+          previo.igvCentavos != movimiento.igvCentavos ||
+          previo.categoriaId != movimiento.categoriaId ||
+          previo.exportacion != movimiento.exportacion) {
+        throw ArgumentError(
+          'Esta venta tiene servicios: el monto y la categoría ya no se '
+          'cambian. Usa "Anular y volver a registrar".',
+        );
+      }
+      if ((await lineasDeMovimiento(movimiento.id)).isEmpty) {
+        return movimiento.copiarCon(mercaderiaNombre: previo.mercaderiaNombre);
+      }
+    }
     // Con productos en el almacén, lo que mueve el kardex queda fijo: se
     // puede completar el voucher o el detalle, no rehacer la operación.
     if ((await lineasDeMovimiento(movimiento.id)).isNotEmpty) {
@@ -1071,6 +1312,64 @@ class RepositorioMovimientos {
   Future<Negocio> leerNegocio() => _negocioDao.leer();
   Future<void> guardarNegocio(Negocio negocio) => _negocioDao.guardar(negocio);
 
+  // --- Boletas del día ---
+
+  /// Las boletas del día ya emitidas, de la más vieja a la más nueva.
+  Future<List<BoletaDia>> leerBoletasDia() => _boletaDiaDao.listar();
+
+  /// Emite la boleta del día por las ventas de hasta S/ 5 sin comprobante
+  /// de `dia` que todavía no van en ninguna. Lleva el número siguiente de
+  /// la serie B001, como cualquier boleta. No cambia los libros: esas
+  /// ventas ya están anotadas una por una.
+  Future<BoletaDia> emitirBoletaDia(DateTime dia, {String? emitidaPor}) async {
+    final fecha = BoletasDelDia.diaDe(dia);
+    final vigentes = await listar();
+    if (_sinBoletaDe(fecha, vigentes, await leerBoletasDia()) == null) {
+      throw ArgumentError(
+        'Ese día no tiene ventas sin comprobante por resumir.',
+      );
+    }
+    final ahora = _alMilisegundo(DateTime.now());
+    return guardarBoletaDia(ReglasMercaderia.serieBoleta, (numero, ya) {
+      final pendiente = _sinBoletaDe(fecha, vigentes, ya);
+      if (pendiente == null) {
+        throw ArgumentError(
+          'Las ventas de ese día ya van en una boleta del día.',
+        );
+      }
+      return BoletaDia(
+        id: _uuid.v4(),
+        fecha: fecha,
+        numero: numero,
+        centavos: pendiente.centavos,
+        igvCentavos: pendiente.igvCentavos,
+        movimientos: List.unmodifiable([
+          for (final m in pendiente.ventas) m.id,
+        ]),
+        emitidaEn: ahora,
+        emitidaPor: _limpio(emitidaPor),
+      );
+    });
+  }
+
+  static DiaSinBoleta? _sinBoletaDe(
+    DateTime fecha,
+    List<Movimiento> vigentes,
+    List<BoletaDia> boletas,
+  ) {
+    for (final d in BoletasDelDia.pendientes(vigentes, boletas)) {
+      if (d.fecha == fecha) return d;
+    }
+    return null;
+  }
+
+  /// Numera y guarda una boleta del día en una transacción. La demo web lo
+  /// reemplaza.
+  Future<BoletaDia> guardarBoletaDia(
+    String serie,
+    BoletaDia Function(int numero, List<BoletaDia> existentes) construir,
+  ) => _boletaDiaDao.insertarNumerada(serie, construir);
+
   // --- Movimientos ---
 
   /// Los que cuentan: ni borrados ni anulados.
@@ -1115,6 +1414,9 @@ class RepositorioMovimientos {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
     String? registradoPor,
   }) async {
     final listo = await prepararMovimiento(
@@ -1143,6 +1445,9 @@ class RepositorioMovimientos {
       comprobante: comprobante,
       exportacion: exportacion,
       sinIgv: sinIgv,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      clienteFiado: clienteFiado,
       registradoPor: registradoPor,
     );
     return guardarNuevo(listo);
@@ -1182,6 +1487,9 @@ class RepositorioMovimientos {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
     String? registradoPor,
   }) async {
     final antes = await movimientoPorId(original.id);
@@ -1197,6 +1505,13 @@ class RepositorioMovimientos {
       throw ArgumentError(
         'Ese movimiento tiene devoluciones: ya no se anula. Corrígelo con '
         'otra devolución o con un ajuste.',
+      );
+    }
+    final enBoletaDia = BoletasDelDia.de(antes.id, await leerBoletasDia());
+    if (enBoletaDia != null) {
+      throw ArgumentError(
+        'Esta venta ya va en la boleta del día ${enBoletaDia.numeroTexto}: '
+        'no se anula.',
       );
     }
     for (final caja in await leerJornadas()) {
@@ -1240,6 +1555,9 @@ class RepositorioMovimientos {
       comprobante: comprobante,
       exportacion: exportacion,
       sinIgv: sinIgv,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      clienteFiado: clienteFiado,
       registradoPor: registradoPor,
       reemplaza: antes.id,
     );
@@ -1282,6 +1600,9 @@ class RepositorioMovimientos {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
     String? registradoPor,
     String? reemplaza,
   }) async {
@@ -1305,8 +1626,18 @@ class RepositorioMovimientos {
         'transferencia, depósito o tarjeta.',
       );
     }
+    // Hasta S/ 5 la boleta no es obligatoria si el cliente no la pide
+    // (Reglamento de Comprobantes de Pago). Por encima, toda venta la lleva.
+    if (sinComprobante &&
+        (categoria.id != Categoria.ventas.id ||
+            exportacion ||
+            centavos > Boleta.topeSinComprobanteCentavos)) {
+      throw ArgumentError(
+        'Sólo una venta de hasta S/ 5.00 puede quedar sin comprobante.',
+      );
+    }
     // Desde S/ 700 el comprobante de la venta lleva quién compró.
-    final conBoleta = Boleta.corresponde(categoria);
+    final conBoleta = Boleta.corresponde(categoria) && !sinComprobante;
     if (conBoleta &&
         Boleta.exigeCliente(centavos) &&
         ((contraparte ?? '').trim().isEmpty ||
@@ -1320,6 +1651,28 @@ class RepositorioMovimientos {
       throw ArgumentError(
         'Los billetes y el vuelto no cuadran con el monto del movimiento.',
       );
+    }
+    // El fiado: el cliente se lleva la venta y la paga después. Su nombre
+    // es la cuenta de lo que debe; un cobro de fiado lo lleva para saber de
+    // qué cuenta se descuenta.
+    final fiado = medio == MedioPago.fiado;
+    final deudor =
+        _limpio(clienteFiado) ?? (fiado ? _limpio(contraparte) : null);
+    if (fiado) {
+      if (categoria.id != Categoria.ventas.id) {
+        throw ArgumentError('Solo una venta se puede fiar.');
+      }
+      if (deudor == null) {
+        throw ArgumentError(
+          'Para fiar escribe a quién: su nombre es la cuenta de lo que te '
+          'debe.',
+        );
+      }
+      if (conRecibo) {
+        throw ArgumentError('Un fiado no lleva recibo: no entró plata.');
+      }
+    } else if (deudor != null && categoria.id != Categoria.cobrosFiado.id) {
+      throw ArgumentError('Solo una venta fiada o su cobro llevan a quién.');
     }
     await validarFecha(fecha);
 
@@ -1343,12 +1696,14 @@ class RepositorioMovimientos {
       costoCentavos: costoCentavos,
       registradoPor: autor,
       reemplaza: reemplaza,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
     );
     await revisarStock(productos, fecha: fecha, reemplaza: reemplaza);
     final mercaderia = productos.tipoLegado;
     final doc = productos.comprobante;
 
-    return MovimientoPorGuardar(
+    final listo = MovimientoPorGuardar(
       tipo: tipo,
       conRecibo: conRecibo,
       conBoleta: conBoleta,
@@ -1377,8 +1732,9 @@ class RepositorioMovimientos {
         igvCentavos: igv,
         contraparte: contraparte,
         documentoContraparte: documentoContraparte,
-        numeroTransaccion: numeroTransaccion,
-        bancoTercero: bancoTercero,
+        // Lo fiado no pasó por el banco: no hay voucher.
+        numeroTransaccion: fiado ? null : numeroTransaccion,
+        bancoTercero: fiado ? null : bancoTercero,
         vinculo: vinculo,
         documentoPago: documentoPago,
         situacion: situacion,
@@ -1393,10 +1749,70 @@ class RepositorioMovimientos {
         docSerie: doc?.serie,
         docNumero: doc?.numero,
         exportacion: exportacion,
+        sinComprobante: sinComprobante,
+        servicios: [
+          for (final s in servicios)
+            ServicioVendido(
+              descripcion: s.descripcion.trim(),
+              importe: s.importe,
+            ),
+        ],
+        clienteFiado: deudor,
         registradoPor: autor,
         rutaFoto: rutaFoto,
         sync: EstadoSync.local,
       ),
+    );
+    final anterior = reemplaza == null
+        ? null
+        : await movimientoPorId(reemplaza);
+    await _revisarFiado([listo.construir(0, null, null)], quitar: anterior);
+    return listo;
+  }
+
+  static bool _esDeFiado(Movimiento m) =>
+      CuentasFiado.esVentaFiada(m) || CuentasFiado.esPagoDeFiado(m);
+
+  /// Que ninguna cuenta de fiado quede con más pagado que fiado si se
+  /// agregan los movimientos de `agregar` y se quita `quitar` (el que se
+  /// anula, se borra o se reemplaza).
+  Future<void> _revisarFiado(
+    List<Movimiento> agregar, {
+    Movimiento? quitar,
+  }) async {
+    final tocadas = {
+      for (final m in [...agregar, ?quitar])
+        if (_esDeFiado(m)) CuentaFiado.claveDe(m.clienteFiado!),
+    };
+    if (tocadas.isEmpty) return;
+    final todos = [
+      for (final m in await listar())
+        if (m.id != quitar?.id) m,
+      ...agregar,
+    ];
+    final excedida = CuentasFiado.excedida(todos, tocadas);
+    if (excedida == null) return;
+    String soles(int centavos) => Formato.soles(centavos / 100);
+    final cobro = agregar.where(CuentasFiado.esPagoDeFiado).firstOrNull;
+    if (cobro != null &&
+        CuentaFiado.claveDe(cobro.clienteFiado!) ==
+            CuentaFiado.claveDe(excedida.nombre)) {
+      if (excedida.fiado == 0) {
+        throw ArgumentError(
+          'No hay nada fiado a nombre de ${cobro.clienteFiado!.trim()}.',
+        );
+      }
+      final debe = excedida.fiado - (excedida.pagado - cobro.centavos);
+      throw ArgumentError(
+        debe <= 0
+            ? '${excedida.nombre} ya está al día: no te debe nada.'
+            : '${excedida.nombre} te debe ${soles(debe)}: no se cobra más '
+                  'que eso.',
+      );
+    }
+    throw ArgumentError(
+      '${excedida.nombre} ya te pagó ${soles(excedida.pagado)} de lo fiado: '
+      'lo fiado no puede quedar en menos que eso.',
     );
   }
 
@@ -1460,6 +1876,24 @@ class RepositorioMovimientos {
       if (antes.anulado) {
         throw ArgumentError('Un movimiento anulado ya no se cambia.');
       }
+      final enBoletaDia = BoletasDelDia.de(antes.id, await leerBoletasDia());
+      if (enBoletaDia != null &&
+          (antes.centavos != movimiento.centavos ||
+              antes.igvCentavos != movimiento.igvCentavos ||
+              antes.categoriaId != movimiento.categoriaId ||
+              antes.sinComprobante != movimiento.sinComprobante ||
+              BoletasDelDia.diaDe(antes.fecha) !=
+                  BoletasDelDia.diaDe(movimiento.fecha))) {
+        throw ArgumentError(
+          'Esta venta ya va en la boleta del día '
+          '${enBoletaDia.numeroTexto}: el monto y la fecha quedan como '
+          'están.',
+        );
+      }
+      // Un cobro de fiado no puede pasar de lo que se debe.
+      if (_esDeFiado(antes) || _esDeFiado(movimiento)) {
+        await _revisarFiado([movimiento], quitar: antes);
+      }
       final cierres = await leerCierres();
       final fechaCerrada = CierreMes.cerrado(cierres, antes.fecha)
           ? antes.fecha
@@ -1513,6 +1947,14 @@ class RepositorioMovimientos {
     final cerrado = CierreMes.problemaCon(await leerCierres(), antes.fecha);
     if (cerrado != null) throw ArgumentError(cerrado);
     await revisarQueSePuedeBorrar(antes);
+    final enBoletaDia = BoletasDelDia.de(antes.id, await leerBoletasDia());
+    if (enBoletaDia != null) {
+      throw ArgumentError(
+        'Esta venta ya va en la boleta del día ${enBoletaDia.numeroTexto}: '
+        'no se borra.',
+      );
+    }
+    await _revisarFiado(const [], quitar: antes);
     final ahora = DateTime.now();
     final borrado = movimiento.copiarCon(
       eliminadoEn: ahora,
@@ -1538,6 +1980,7 @@ class RepositorioMovimientos {
       eliminadoEn: null,
       sync: EstadoSync.local,
     );
+    await _revisarFiado([restaurado]);
     await guardarCambio(restaurado);
     return restaurado;
   }
@@ -1598,7 +2041,8 @@ class ProductoPorImportar {
   final String? codigo;
   final String unidad;
 
-  /// El precio de venta sin IGV, en centavos.
+  /// El precio de venta por unidad, con IGV, en centavos: lo que paga el
+  /// cliente.
   final int? precioVenta;
 
   /// Lo que hay al empezar, en milésimas; cero entra sin stock.

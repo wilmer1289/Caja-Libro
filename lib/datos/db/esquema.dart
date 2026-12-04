@@ -1,7 +1,8 @@
 /// DDL de la base local.
 ///
-/// Movimientos, negocio, categorías propias, jornadas, fondo, productos y el
-/// kardex. Las bases migradas también conservan los arqueos históricos.
+/// Movimientos, negocio, categorías propias, jornadas, fondo, productos, el
+/// kardex, las boletas del día y los usuarios. Las bases migradas también
+/// conservan los arqueos históricos.
 class Esquema {
   /// v1: el libro básico.
   /// v2: la contabilidad del Excel — correlativo, cuenta asociada, IGV,
@@ -26,7 +27,16 @@ class Esquema {
   ///     los meses cerrados.
   /// v10: lo que se especificó con «99 Otros» en el tipo de existencia y en
   ///      la unidad de medida.
-  static const version = 10;
+  /// v11: el precio de venta pasa a ser el que paga el cliente, con IGV; el
+  ///      negocio dice si vende al exterior y qué ganancia se le sugiere; y
+  ///      una venta chica puede quedar sin comprobante.
+  /// v12: la venta lleva sus servicios junto a los productos; el fiado anota
+  ///      de quién es la cuenta; y la tabla `boletas_dia` guarda la boleta
+  ///      que resume las ventas sin comprobante de cada día.
+  /// v13: los usuarios, con su rol, su ventana de días y la huella de su
+  ///      contraseña. Nace con la cuenta de fábrica («usuario»), la misma
+  ///      con que se entraba antes, para que nadie se quede afuera.
+  static const version = 13;
 
   static const tablaMovimientos = 'movimientos';
   static const tablaNegocio = 'negocio';
@@ -37,6 +47,26 @@ class Esquema {
   static const tablaMercaderias = 'mercaderias';
   static const tablaKardex = 'kardex';
   static const tablaCierres = 'cierres';
+  static const tablaBoletasDia = 'boletas_dia';
+  static const tablaUsuarios = 'usuarios';
+
+  /// Quienes entran a la app. `usuario` va en minúsculas y no se repite;
+  /// `clave` es la huella de la contraseña, nunca la contraseña.
+  static const crearUsuarios =
+      '''
+    CREATE TABLE IF NOT EXISTS $tablaUsuarios (
+      id            TEXT    PRIMARY KEY,
+      usuario       TEXT    NOT NULL UNIQUE,
+      nombre        TEXT    NOT NULL,
+      rol           TEXT    NOT NULL,
+      clave         TEXT    NOT NULL,
+      ventana       TEXT    NOT NULL DEFAULT 'hoy',
+      activo        INTEGER NOT NULL DEFAULT 1,
+      cambiar_clave INTEGER NOT NULL DEFAULT 0,
+      creado_en     INTEGER NOT NULL,
+      creado_por    TEXT
+    )
+  ''';
 
   /// Los productos. `codigo` es único por su índice; la columna admite null
   /// sólo porque en la migración se agrega vacía y se llena después.
@@ -163,6 +193,41 @@ class Esquema {
     (tablaMercaderias, 'unidad_otra', "TEXT NOT NULL DEFAULT ''"),
   ];
 
+  /// Las columnas de la v11. El precio de venta sigue en `precio_sugerido`,
+  /// pero desde la v11 lleva el IGV: la migración se lo suma a lo guardado.
+  static const columnasV11 = <(String, String, String)>[
+    (tablaMovimientos, 'sin_comprobante', 'INTEGER NOT NULL DEFAULT 0'),
+    (tablaNegocio, 'vende_exterior', 'INTEGER NOT NULL DEFAULT 0'),
+    (tablaNegocio, 'margen_ganancia', 'INTEGER NOT NULL DEFAULT 20'),
+  ];
+
+  /// Las columnas de la v12. Lo ya registrado queda sin servicios y sin
+  /// cuenta de fiado: hasta ahora no había fiado al cobrar.
+  static const columnasV12 = <(String, String, String)>[
+    (tablaMovimientos, 'servicios', 'TEXT'),
+    (tablaMovimientos, 'cliente_fiado', 'TEXT'),
+  ];
+
+  /// La boleta que resume las ventas de hasta S/ 5 sin comprobante de un
+  /// día. `movimientos` son los ids de esas ventas, separados por comas. El
+  /// número es de la serie B001, la misma de las boletas de cada venta: la
+  /// llave única impide que se repita.
+  static const crearBoletasDia =
+      '''
+    CREATE TABLE IF NOT EXISTS $tablaBoletasDia (
+      id           TEXT    PRIMARY KEY,
+      fecha        INTEGER NOT NULL,
+      serie        TEXT    NOT NULL,
+      numero       INTEGER NOT NULL CHECK (numero > 0),
+      centavos     INTEGER NOT NULL CHECK (centavos > 0),
+      igv_centavos INTEGER NOT NULL DEFAULT 0,
+      movimientos  TEXT    NOT NULL,
+      emitida_en   INTEGER NOT NULL,
+      emitida_por  TEXT,
+      UNIQUE (serie, numero)
+    )
+  ''';
+
   /// Después de las columnas: los tipos de mercadería que ya existían
   /// reciben su código por orden de creación (P001, P002…), y se crean el
   /// kardex, sus índices y la tabla de meses cerrados. Lo registrado antes
@@ -234,6 +299,9 @@ class Esquema {
       doc_serie             TEXT,
       doc_numero            TEXT,
       exportacion           INTEGER NOT NULL DEFAULT 0,
+      sin_comprobante       INTEGER NOT NULL DEFAULT 0,
+      servicios             TEXT,
+      cliente_fiado         TEXT,
       registrado_por        TEXT,
       anulado_en            INTEGER,
       reemplazado_por       TEXT,
@@ -358,7 +426,9 @@ class Esquema {
       inicio_periodo      INTEGER,
       tesorero            TEXT    NOT NULL DEFAULT '',
       metodo_valuacion    TEXT    NOT NULL DEFAULT 'promedio',
-      kardex_desde        INTEGER
+      kardex_desde        INTEGER,
+      vende_exterior      INTEGER NOT NULL DEFAULT 0,
+      margen_ganancia     INTEGER NOT NULL DEFAULT 20
     )
   ''';
 

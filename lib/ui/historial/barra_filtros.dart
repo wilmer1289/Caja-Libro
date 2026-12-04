@@ -221,7 +221,9 @@ class _FiltroMedio extends StatelessWidget {
       valor: actual?.etiqueta,
       onLimpiar: () => estado.aplicarFiltro(limpiarMedio: true),
       opciones: [
-        for (final medio in MedioPago.disponibles)
+        // El fiado no es un medio para registrar, pero sí para buscar: son
+        // las ventas que se llevaron sin pagar.
+        for (final medio in [...MedioPago.disponibles, MedioPago.fiado])
           OpcionFiltro(
             texto: medio.etiqueta,
             elegida: actual == medio,

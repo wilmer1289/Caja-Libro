@@ -217,7 +217,7 @@ class _ConteoPestanaState extends State<ConteoPestana> {
       final acta = ActaConteo(
         negocio: estado.negocio,
         conteo: ConteoFisico(fecha: fecha, filas: filas),
-        responsable: estado.usuario.trim(),
+        responsable: estado.nombreUsuario.trim(),
         registradaEn: DateTime.now(),
       );
       if (mounted) {

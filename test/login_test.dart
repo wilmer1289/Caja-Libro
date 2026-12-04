@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mi_caja/core/saludo.dart';
 import 'package:mi_caja/core/tema.dart';
 import 'package:mi_caja/datos/auth/autenticador.dart';
-import 'package:mi_caja/datos/auth/autenticador_local.dart';
+import 'package:mi_caja/datos/auth/autenticador_usuarios.dart';
+import 'package:mi_caja/datos/repositorio/repositorio_demo.dart';
+import 'package:mi_caja/dominio/usuario.dart';
 import 'package:mi_caja/ui/login/login_escritorio.dart';
 import 'package:mi_caja/ui/login/login_movil.dart';
 import 'package:mi_caja/ui/login/login_pagina.dart';
@@ -14,12 +16,21 @@ import 'package:mi_caja/ui/login/personajes.dart';
 void main() {
   late bool entro;
 
+  // La demo arranca con la cuenta de fábrica: «usuario» con «usuario123».
+  late RepositorioDemo repo;
+  late AutenticadorUsuarios autenticador;
+
+  setUp(() {
+    repo = RepositorioDemo();
+    autenticador = AutenticadorUsuarios(repo.verificarUsuario);
+  });
+
   Widget armar() {
     entro = false;
     return MaterialApp(
       theme: construirTema(),
       home: LoginPagina(
-        autenticador: const AutenticadorLocal(),
+        autenticador: autenticador,
         onEntrar: (_) => entro = true,
       ),
     );
@@ -31,9 +42,9 @@ void main() {
   Finder campoUsuario() => find.byType(TextField).first;
   Finder campoClave() => find.byType(TextField).last;
 
-  group('cuentas locales', () {
+  group('cuentas de la app', () {
     test('entra con el usuario y la contraseña correctos', () async {
-      final resultado = await const AutenticadorLocal().entrar(
+      final resultado = await autenticador.entrar(
         usuario: 'usuario',
         clave: 'usuario123',
       );
@@ -43,7 +54,7 @@ void main() {
     test('no le importan las mayúsculas ni los espacios del usuario', () async {
       // El teclado del celular pone mayúscula inicial solo; eso no debería
       // dejar a nadie afuera.
-      final resultado = await const AutenticadorLocal().entrar(
+      final resultado = await autenticador.entrar(
         usuario: '  Usuario ',
         clave: 'usuario123',
       );
@@ -51,7 +62,7 @@ void main() {
     });
 
     test('la contraseña sí distingue mayúsculas', () async {
-      final resultado = await const AutenticadorLocal().entrar(
+      final resultado = await autenticador.entrar(
         usuario: 'usuario',
         clave: 'Usuario123',
       );
@@ -61,11 +72,11 @@ void main() {
     test(
       'un usuario que no existe da el mismo mensaje que una clave mala',
       () async {
-        final noExiste = await const AutenticadorLocal().entrar(
+        final noExiste = await autenticador.entrar(
           usuario: 'juan',
           clave: 'usuario123',
         );
-        final claveMala = await const AutenticadorLocal().entrar(
+        final claveMala = await autenticador.entrar(
           usuario: 'usuario',
           clave: 'otra',
         );
@@ -78,6 +89,51 @@ void main() {
         );
       },
     );
+  });
+
+  group('usuarios creados por el administrador', () {
+    test('entra con su cuenta, que trae el rol', () async {
+      await repo.crearUsuario(
+        nombre: 'Rosa Quispe',
+        usuario: 'rosa',
+        clave: 'clave-rosa',
+        rol: Rol.cajero,
+      );
+      final resultado = await autenticador.entrar(
+        usuario: 'Rosa ',
+        clave: 'clave-rosa',
+      );
+      expect(resultado, isA<EntradaOk>());
+      final ok = resultado as EntradaOk;
+      expect(ok.nombre, 'Rosa Quispe');
+      expect(ok.cuenta?.rol, Rol.cajero);
+      // La puso el administrador: al entrar elige la suya.
+      expect(ok.cuenta?.cambiarClave, isTrue);
+    });
+
+    test('desactivado no entra, y se le dice por qué', () async {
+      final rosa = await repo.crearUsuario(
+        nombre: 'Rosa',
+        usuario: 'rosa',
+        clave: 'clave-rosa',
+        rol: Rol.cajero,
+      );
+      await repo.cambiarUsuario(rosa.id, activo: false);
+      final resultado = await autenticador.entrar(
+        usuario: 'rosa',
+        clave: 'clave-rosa',
+      );
+      expect(
+        (resultado as EntradaFallida).mensaje,
+        'Tu usuario está desactivado. Habla con el administrador.',
+      );
+      // Con la clave mala no se le dice nada más.
+      final mala = await autenticador.entrar(usuario: 'rosa', clave: 'otra');
+      expect(
+        (mala as EntradaFallida).mensaje,
+        'Usuario o contraseña incorrectos',
+      );
+    });
   });
 
   group('saludo por hora', () {

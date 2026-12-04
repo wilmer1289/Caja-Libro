@@ -372,9 +372,11 @@ class _Armador {
           _linea(
             regla.contrapartida,
             debe: m.centavos,
-            porQue:
-                'Lo que el cliente te debe por la venta, con IGV, hasta que '
-                'te paga.',
+            porQue: m.esFiado
+                ? 'Lo que el cliente se llevó fiado, con IGV: te lo debe '
+                      'hasta que lo pague en un cobro de fiado.'
+                : 'Lo que el cliente te debe por la venta, con IGV, hasta '
+                      'que te paga.',
           ),
           if (m.tieneIgv && !m.exportacion)
             _linea(
@@ -408,18 +410,20 @@ class _Armador {
             ),
           ],
         ),
-      EtapaAsiento(
-        tipo: EtapaTipo.pagoOCobro,
-        glosa: 'Por el cobro al cliente',
-        lineas: [
-          _linea(efectivo, debe: m.centavos, porQue: _entra(efectivo)),
-          _linea(
-            regla.contrapartida,
-            haber: m.centavos,
-            porQue: 'El cliente pagó: se cancela lo que te debía.',
-          ),
-        ],
-      ),
+      // Fiado no se cobra al vender: el cobro llega con su pago.
+      if (!m.esFiado)
+        EtapaAsiento(
+          tipo: EtapaTipo.pagoOCobro,
+          glosa: 'Por el cobro al cliente',
+          lineas: [
+            _linea(efectivo, debe: m.centavos, porQue: _entra(efectivo)),
+            _linea(
+              regla.contrapartida,
+              haber: m.centavos,
+              porQue: 'El cliente pagó: se cancela lo que te debía.',
+            ),
+          ],
+        ),
     ];
     return etapas;
   }

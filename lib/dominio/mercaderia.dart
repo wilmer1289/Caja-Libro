@@ -16,7 +16,7 @@ class Mercaderia {
     this.tipoExistencia = TablasSunat.mercaderia,
     this.unidad = TablasSunat.unidadesSueltas,
     this.stockMinimo = 0,
-    this.precioSugerido,
+    this.precioVenta,
     this.activo = true,
     this.unidadCompra,
     this.factorCompra,
@@ -43,8 +43,12 @@ class Mercaderia {
   /// En milésimas. Cuando el stock llega aquí, la app avisa que queda poco.
   final int stockMinimo;
 
-  /// El precio de venta sin IGV que se propone al vender, en centavos.
-  final int? precioSugerido;
+  /// El precio de venta de una unidad, el que paga el cliente: con IGV y
+  /// en centavos. Lo pone el administrador; null mientras no lo decide, y
+  /// entonces el producto no se puede vender.
+  final int? precioVenta;
+
+  bool get tienePrecio => precioVenta != null;
 
   /// Un producto que ya no se vende no se borra: se desactiva y deja de
   /// aparecer al registrar. Su kardex sigue ahí.
@@ -131,7 +135,7 @@ class Mercaderia {
     String? tipoExistencia,
     String? unidad,
     int? stockMinimo,
-    Object? precioSugerido = _sinCambio,
+    Object? precioVenta = _sinCambio,
     bool? activo,
     Object? unidadCompra = _sinCambio,
     Object? factorCompra = _sinCambio,
@@ -147,9 +151,9 @@ class Mercaderia {
       tipoExistencia: tipoExistencia ?? this.tipoExistencia,
       unidad: unidad ?? this.unidad,
       stockMinimo: stockMinimo ?? this.stockMinimo,
-      precioSugerido: identical(precioSugerido, _sinCambio)
-          ? this.precioSugerido
-          : precioSugerido as int?,
+      precioVenta: identical(precioVenta, _sinCambio)
+          ? this.precioVenta
+          : precioVenta as int?,
       activo: activo ?? this.activo,
       unidadCompra: identical(unidadCompra, _sinCambio)
           ? this.unidadCompra
@@ -174,7 +178,8 @@ class Mercaderia {
     'tipo_existencia': tipoExistencia,
     'unidad': unidad,
     'stock_minimo': stockMinimo,
-    'precio_sugerido': precioSugerido,
+    // La columna conserva su nombre de la v9; desde la v11 lleva el IGV.
+    'precio_sugerido': precioVenta,
     'activo': activo ? 1 : 0,
     'unidad_compra': unidadCompra,
     'factor_compra': factorCompra,
@@ -193,7 +198,7 @@ class Mercaderia {
         (mapa['tipo_existencia'] as String?) ?? TablasSunat.mercaderia,
     unidad: (mapa['unidad'] as String?) ?? TablasSunat.unidadesSueltas,
     stockMinimo: (mapa['stock_minimo'] as int?) ?? 0,
-    precioSugerido: mapa['precio_sugerido'] as int?,
+    precioVenta: mapa['precio_sugerido'] as int?,
     activo: (mapa['activo'] as int?) != 0,
     unidadCompra: mapa['unidad_compra'] as String?,
     factorCompra: mapa['factor_compra'] as int?,

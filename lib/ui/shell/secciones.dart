@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../dominio/usuario.dart';
+
 /// Las secciones de la app (§3), con todo lo que hace falta para nombrarlas:
 /// la barra lateral, el menú del celular y el encabezado de cada página leen
 /// de acá, así un nombre no cambia en un sitio y en otro no.
@@ -105,4 +107,13 @@ class Seccion {
   static const iReportes = 4;
   static const iLibroDiario = 5;
   static const iFormatos = 6;
+
+  /// Las que ve cada rol, en el orden de la barra: el administrador, todas;
+  /// el cajero, su caja y lo que registró. El almacenero no usa Mi Caja:
+  /// entra directo al inventario.
+  static List<int> visiblesPara(Permisos permisos) => permisos.veLibros
+      ? [for (var i = 0; i < todas.length; i++) i]
+      : permisos.usaCaja
+      ? const [iArqueo, iHistorial]
+      : const [];
 }

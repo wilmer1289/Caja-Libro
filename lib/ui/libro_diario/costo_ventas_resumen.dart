@@ -214,9 +214,7 @@ class _AsientoReferencial extends StatelessWidget {
                 ),
                 Expanded(
                   child: Text(
-                    linea.debe > 0
-                        ? Formato.soles(linea.debe / 100)
-                        : '',
+                    linea.debe > 0 ? Formato.soles(linea.debe / 100) : '',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       fontSize: 11.5,
@@ -228,9 +226,7 @@ class _AsientoReferencial extends StatelessWidget {
                 ),
                 Expanded(
                   child: Text(
-                    linea.haber > 0
-                        ? Formato.soles(linea.haber / 100)
-                        : '',
+                    linea.haber > 0 ? Formato.soles(linea.haber / 100) : '',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       fontSize: 11.5,

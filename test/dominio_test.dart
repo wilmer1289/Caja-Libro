@@ -325,14 +325,15 @@ void main() {
       expect(MedioPago.cheque.codigoTabla1, '007');
     });
 
-    test('sólo el efectivo va a caja', () {
+    test('sólo el efectivo va a caja; el fiado no mueve plata', () {
       for (final m in MedioPago.values) {
-        expect(
-          m.cuenta,
-          m == MedioPago.efectivo ? Cuenta.caja : Cuenta.banco,
-          reason: m.etiqueta,
-        );
+        expect(m.cuenta, switch (m) {
+          MedioPago.efectivo => Cuenta.caja,
+          MedioPago.fiado => isNull,
+          _ => Cuenta.banco,
+        }, reason: m.etiqueta);
       }
+      expect(MedioPago.fiado.codigoTabla1, '');
     });
 
     test('un medio desconocido no tumba el historial', () {

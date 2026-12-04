@@ -120,7 +120,7 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
         tipoExistencia: producto.tipoExistencia,
         unidad: producto.unidad,
         stockMinimo: producto.stockMinimo,
-        precioSugerido: producto.precioSugerido,
+        precioVenta: producto.precioVenta,
         activo: activar,
         unidadCompra: producto.unidadCompra,
         factorCompra: producto.factorCompra,
@@ -175,9 +175,13 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
     'Inactivos',
     _porReponer,
     _sinStock,
+    _sinPrecio,
+    _precioBajo,
   ];
   static const _porReponer = 'Por reponer';
   static const _sinStock = 'Sin stock';
+  static const _sinPrecio = 'Sin precio';
+  static const _precioBajo = 'Precio bajo';
 
   /// «Por reponer» y «Sin stock» miran sólo los activos, como el aviso del
   /// encabezado: un producto que ya no se vende no se repone.
@@ -186,18 +190,25 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
     'Inactivos' => !p.activo,
     _porReponer => estado.porReponer(p.id),
     _sinStock => p.activo && estado.kardex.saldo(p.id).cantidad <= 0,
+    _sinPrecio => p.activo && !p.tienePrecio,
+    _precioBajo => estado.tienePrecioBajo(p.id),
     _ => true,
   };
 
   @override
   Widget build(BuildContext context) {
     final estado = context.watch<EstadoCaja>();
+    final permisos = estado.permisos;
     final productos = _filtrados(estado);
     final valorTotal = estado.kardex.valorTotal();
     final alertas = estado.alertasInventario;
     final sinStock = alertas.where((a) => a.cantidad <= 0).length;
-    final ancho = MediaQuery.sizeOf(context).width;
-    final escritorio = ancho >= 760;
+    final sinPrecio = estado.sinPrecio.length;
+    final precioBajo = estado.precioBajo.length;
+    final pantalla = MediaQuery.sizeOf(context);
+    // En una ventana baja la cabecera no deja lugar a la tabla: ahí todo se
+    // desliza junto, como en el celular.
+    final escritorio = pantalla.width >= 760 && pantalla.height >= 640;
 
     final cabecera = Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
@@ -212,19 +223,23 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
                 runSpacing: 8,
                 alignment: compacto ? WrapAlignment.start : WrapAlignment.end,
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: _registrarCompra,
-                    icon: const Icon(
-                      Icons.add_shopping_cart_outlined,
-                      size: 17,
+                  // Las compras pagan plata y el Excel trae precios: las dos
+                  // cosas son del administrador.
+                  if (permisos.registraCompras)
+                    OutlinedButton.icon(
+                      onPressed: _registrarCompra,
+                      icon: const Icon(
+                        Icons.add_shopping_cart_outlined,
+                        size: 17,
+                      ),
+                      label: const Text('Registrar compra'),
                     ),
-                    label: const Text('Registrar compra'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _importar,
-                    icon: const Icon(Icons.upload_file_outlined, size: 17),
-                    label: const Text('Importar Excel'),
-                  ),
+                  if (permisos.importaProductos)
+                    OutlinedButton.icon(
+                      onPressed: _importar,
+                      icon: const Icon(Icons.upload_file_outlined, size: 17),
+                      label: const Text('Importar Excel'),
+                    ),
                   FilledButton.icon(
                     onPressed: _nuevoProducto,
                     icon: const Icon(Icons.add_rounded, size: 18),
@@ -271,6 +286,7 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
             valorCentavos: valorTotal,
             productos: estado.productos.length,
             porReponer: alertas.length,
+            sinPrecio: sinPrecio,
           ),
           const SizedBox(height: 14),
           // Sólo el campo se redibuja con cada letra (para la ×); la
@@ -304,21 +320,37 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
                   label: Text(switch (filtro) {
                     _porReponer => '$filtro · ${alertas.length}',
                     _sinStock => '$filtro · $sinStock',
+                    _sinPrecio => '$filtro · $sinPrecio',
+                    _precioBajo => '$filtro · $precioBajo',
                     _ => filtro,
                   }),
                   // Elegido lleva el visto, como los demás: el chip
                   // dibuja el visto encima del ícono y queda una mancha.
-                  avatar:
-                      (filtro == _porReponer || filtro == _sinStock) &&
-                          _filtroEstado != filtro
-                      ? Icon(
-                          filtro == _porReponer
-                              ? Icons.warning_amber_rounded
-                              : Icons.remove_shopping_cart_outlined,
-                          size: 16,
-                          color: Tokens.salio,
-                        )
-                      : null,
+                  avatar: _filtroEstado == filtro
+                      ? null
+                      : switch (filtro) {
+                          _porReponer => const Icon(
+                            Icons.warning_amber_rounded,
+                            size: 16,
+                            color: Tokens.salio,
+                          ),
+                          _sinStock => const Icon(
+                            Icons.remove_shopping_cart_outlined,
+                            size: 16,
+                            color: Tokens.salio,
+                          ),
+                          _sinPrecio => const Icon(
+                            Icons.sell_outlined,
+                            size: 16,
+                            color: Tokens.salio,
+                          ),
+                          _precioBajo => const Icon(
+                            Icons.trending_down_rounded,
+                            size: 16,
+                            color: _ambar,
+                          ),
+                          _ => null,
+                        },
                   selected: _filtroEstado == filtro,
                   onSelected: (_) => setState(() => _filtroEstado = filtro),
                 ),
@@ -372,22 +404,27 @@ class _ProductosSeccionState extends State<ProductosSeccion> {
   }
 }
 
+/// El tono de «Precio bajo»: avisa sin ser un error.
+const _ambar = Color(0xFFB7791F);
+
 class _ResumenInventario extends StatelessWidget {
   const _ResumenInventario({
     required this.valorCentavos,
     required this.productos,
     required this.porReponer,
+    required this.sinPrecio,
   });
 
   final int valorCentavos;
   final int productos;
   final int porReponer;
+  final int sinPrecio;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, medidas) {
-        final compacto = medidas.maxWidth < 470;
+        final compacto = medidas.maxWidth < 560;
         final elementos = [
           _DatoResumen(
             titulo: 'Valor total del inventario',
@@ -404,6 +441,12 @@ class _ResumenInventario extends StatelessWidget {
             valor: '$porReponer',
             icono: Icons.warning_amber_rounded,
             advertencia: porReponer > 0,
+          ),
+          _DatoResumen(
+            titulo: 'Sin precio',
+            valor: '$sinPrecio',
+            icono: Icons.sell_outlined,
+            advertencia: sinPrecio > 0,
           ),
         ];
         return compacto
@@ -502,9 +545,9 @@ class _TablaProductos extends StatefulWidget {
   final ValueChanged<Mercaderia> onInventario;
   final ValueChanged<Mercaderia> onCambiarEstado;
 
-  /// Código, producto, unidad, stock, costo promedio, valor, estado y
-  /// acciones. El producto se queda con el ancho que sobre.
-  static const anchos = <double>[88, 200, 64, 100, 124, 124, 92, 52];
+  /// Código, producto, unidad, stock, costo promedio, precio de venta,
+  /// valor, estado y acciones. El producto se queda con el ancho que sobre.
+  static const anchos = <double>[88, 190, 64, 96, 120, 116, 120, 92, 52];
   static final minimo = anchos.fold<double>(0, (t, a) => t + a);
   static const alto = 52.0;
   static const margen = 12.0;
@@ -554,6 +597,7 @@ class _TablaProductosState extends State<_TablaProductos> {
                         producto: producto,
                         saldo: kardex.saldo(producto.id),
                         porReponer: widget.estado.porReponer(producto.id),
+                        precioBajo: widget.estado.tienePrecioBajo(producto.id),
                         anchos: anchos,
                         tieneMovimientos: widget.estado.tieneMovimientosAlmacen(
                           producto.id,
@@ -600,11 +644,12 @@ class _CabeceraProductos extends StatelessWidget {
     'Unidad',
     'Stock',
     'Costo promedio',
+    'Precio venta',
     'Valor',
     'Estado',
     '',
   ];
-  static const _derecha = {3, 4, 5};
+  static const _derecha = {3, 4, 5, 6};
 
   @override
   Widget build(BuildContext context) {
@@ -641,6 +686,7 @@ class _FilaProducto extends StatelessWidget {
     required this.producto,
     required this.saldo,
     required this.porReponer,
+    required this.precioBajo,
     required this.anchos,
     required this.tieneMovimientos,
     required this.onEditar,
@@ -651,6 +697,7 @@ class _FilaProducto extends StatelessWidget {
   final Mercaderia producto;
   final SaldoAlmacen saldo;
   final bool porReponer;
+  final bool precioBajo;
   final List<double> anchos;
   final bool tieneMovimientos;
   final VoidCallback onEditar;
@@ -750,6 +797,14 @@ class _FilaProducto extends StatelessWidget {
               _Celda(
                 ancho: anchos[5],
                 derecha: true,
+                child: _PrecioProducto(
+                  precio: producto.precioVenta,
+                  bajo: precioBajo,
+                ),
+              ),
+              _Celda(
+                ancho: anchos[6],
+                derecha: true,
                 child: Text(
                   Formato.soles(saldo.costo / 100),
                   maxLines: 1,
@@ -758,11 +813,11 @@ class _FilaProducto extends StatelessWidget {
                 ),
               ),
               _Celda(
-                ancho: anchos[6],
+                ancho: anchos[7],
                 child: _EstadoProducto(activo: producto.activo),
               ),
               SizedBox(
-                width: anchos[7],
+                width: anchos[8],
                 child: _AccionesProducto(
                   producto: producto,
                   tieneMovimientos: tieneMovimientos,
@@ -774,6 +829,61 @@ class _FilaProducto extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// El precio de venta en la tabla: con su aviso si ya no cubre el costo,
+/// o «Falta precio» si todavía no tiene.
+class _PrecioProducto extends StatelessWidget {
+  const _PrecioProducto({required this.precio, required this.bajo});
+
+  final int? precio;
+  final bool bajo;
+
+  @override
+  Widget build(BuildContext context) {
+    final precio = this.precio;
+    if (precio == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: Tokens.salioSuave,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: const Text(
+          'Falta precio',
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: Tokens.salio,
+          ),
+        ),
+      );
+    }
+    final texto = Text(
+      Formato.soles(precio / 100),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 13,
+        color: bajo ? _ambar : Tokens.texto,
+        fontWeight: bajo ? FontWeight.w700 : FontWeight.w500,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    if (!bajo) return texto;
+    return Tooltip(
+      message: 'Ya no cubre el costo promedio más el IGV',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.trending_down_rounded, size: 15, color: _ambar),
+          const SizedBox(width: 4),
+          Flexible(child: texto),
+        ],
       ),
     );
   }
@@ -833,6 +943,8 @@ class _ListaProductos extends StatelessWidget {
           final producto = productos[i];
           final saldo = estado.kardex.saldo(producto.id);
           final bajo = estado.porReponer(producto.id);
+          final precioBajo = estado.tienePrecioBajo(producto.id);
+          final precio = producto.precioVenta;
           final tieneMovimientos = estado.tieneMovimientosAlmacen(producto.id);
           return Container(
             padding: const EdgeInsets.all(14),
@@ -897,29 +1009,43 @@ class _ListaProductos extends StatelessWidget {
                       valor: Formato.soles(saldo.costoUnitario),
                     ),
                     _DatoProducto(
+                      titulo: precioBajo
+                          ? 'Precio venta · no cubre el costo'
+                          : 'Precio venta',
+                      valor: precio == null
+                          ? 'Falta precio'
+                          : Formato.soles(precio / 100),
+                      advertencia: precio == null || precioBajo,
+                    ),
+                    _DatoProducto(
                       titulo: 'Valor',
                       valor: Formato.soles(saldo.costo / 100),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => onInventario(producto),
-                    icon: Icon(
-                      tieneMovimientos
-                          ? Icons.edit_note_rounded
-                          : Icons.playlist_add_rounded,
-                      size: 18,
-                    ),
-                    label: Text(
-                      tieneMovimientos
-                          ? 'Corregir inventario'
-                          : 'Inventario inicial',
+                if (context
+                    .read<EstadoCaja>()
+                    .permisos
+                    .cargaInventarioInicial) ...[
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => onInventario(producto),
+                      icon: Icon(
+                        tieneMovimientos
+                            ? Icons.edit_note_rounded
+                            : Icons.playlist_add_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        tieneMovimientos
+                            ? 'Corregir inventario'
+                            : 'Inventario inicial',
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           );
@@ -1026,12 +1152,13 @@ class _AccionesProducto extends StatelessWidget {
       },
       itemBuilder: (_) => [
         const PopupMenuItem(value: 'editar', child: Text('Editar producto')),
-        PopupMenuItem(
-          value: 'inventario',
-          child: Text(
-            tieneMovimientos ? 'Corregir inventario' : 'Inventario inicial',
+        if (context.read<EstadoCaja>().permisos.cargaInventarioInicial)
+          PopupMenuItem(
+            value: 'inventario',
+            child: Text(
+              tieneMovimientos ? 'Corregir inventario' : 'Inventario inicial',
+            ),
           ),
-        ),
         PopupMenuItem(
           value: 'estado',
           child: Text(producto.activo ? 'Desactivar' : 'Activar'),

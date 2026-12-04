@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/tema.dart';
+import '../../estado/estado_caja.dart';
 import 'conteo_pestana.dart';
 import 'cerrar_mes.dart';
 import 'kardex_pestana.dart';
@@ -56,11 +58,19 @@ class OpcionInventario {
 /// app: «Mi Caja» (o el botón atrás del celular) regresa a la sección de Mi
 /// Caja que estaba abierta.
 class InventarioVentana extends StatefulWidget {
-  const InventarioVentana({super.key, this.seccion = 'productos'});
+  const InventarioVentana({
+    super.key,
+    this.seccion = 'productos',
+    this.alFinal,
+  });
 
   /// La sección con que se abre: 'productos', 'kardex', 'operaciones' o
   /// 'conteo'. Formatos de Mi Caja la abre en el kardex.
   final String seccion;
+
+  /// Lo que va a la derecha del encabezado en lugar de volver a Mi Caja: el
+  /// menú del usuario, cuando el inventario es toda la app (el almacenero).
+  final Widget? alFinal;
 
   static Future<void> abrir(
     BuildContext context, {
@@ -117,7 +127,13 @@ class _InventarioVentanaState extends State<InventarioVentana> {
       color: Tokens.fondo,
       child: Column(
         children: [
-          _CabeceraInventario(onVolver: () => Navigator.of(context).pop()),
+          _CabeceraInventario(
+            onVolver: widget.alFinal == null
+                ? () => Navigator.of(context).pop()
+                : null,
+            cierraMes: context.watch<EstadoCaja>().permisos.cierraMes,
+            alFinal: widget.alFinal,
+          ),
           Expanded(
             child: escritorio
                 ? Row(
@@ -155,9 +171,19 @@ class _InventarioVentanaState extends State<InventarioVentana> {
 /// El encabezado de la ventana: blanco, con el ícono naranja y una línea
 /// naranja fina abajo. Dice «Inventario», así se nota que cambió de lugar.
 class _CabeceraInventario extends StatelessWidget {
-  const _CabeceraInventario({required this.onVolver});
+  const _CabeceraInventario({
+    required this.onVolver,
+    required this.cierraMes,
+    this.alFinal,
+  });
 
-  final VoidCallback onVolver;
+  /// Null cuando no hay Mi Caja adonde volver.
+  final VoidCallback? onVolver;
+
+  /// Cerrar el mes es del administrador.
+  final bool cierraMes;
+
+  final Widget? alFinal;
 
   @override
   Widget build(BuildContext context) {
@@ -169,13 +195,15 @@ class _CabeceraInventario extends StatelessWidget {
       ),
       child: Row(
         children: [
-          OutlinedButton.icon(
-            onPressed: onVolver,
-            icon: const Icon(Icons.chevron_left_rounded, size: 20),
-            label: const Text('Mi Caja'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
-          ),
-          const SizedBox(width: 14),
+          if (onVolver != null) ...[
+            OutlinedButton.icon(
+              onPressed: onVolver,
+              icon: const Icon(Icons.chevron_left_rounded, size: 20),
+              label: const Text('Mi Caja'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
+            ),
+            const SizedBox(width: 14),
+          ],
           Container(
             width: 38,
             height: 38,
@@ -203,7 +231,9 @@ class _CabeceraInventario extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          if (MediaQuery.sizeOf(context).width < 450)
+          if (!cierraMes)
+            const SizedBox.shrink()
+          else if (MediaQuery.sizeOf(context).width < 450)
             IconButton(
               tooltip: 'Cerrar mes',
               onPressed: () => CerrarMes.abrir(context),
@@ -217,6 +247,7 @@ class _CabeceraInventario extends StatelessWidget {
               label: const Text('Cerrar mes'),
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
             ),
+          if (alFinal != null) ...[const SizedBox(width: 8), alFinal!],
         ],
       ),
     );

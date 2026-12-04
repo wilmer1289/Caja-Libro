@@ -58,7 +58,8 @@ class Resumen {
     var cuantosEntro = 0, cuantosSalio = 0;
 
     for (final m in movimientos) {
-      if (m.eliminado) continue;
+      // Lo fiado no movió plata: entra recién cuando se cobra.
+      if (m.eliminado || !m.mueveDinero) continue;
       if (!m.fecha.isBefore(manana) ||
           (inicioPeriodo != null && m.fecha.isBefore(inicioPeriodo))) {
         continue;

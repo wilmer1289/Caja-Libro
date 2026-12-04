@@ -237,7 +237,7 @@ class _ConteoAnualDialogoState extends State<ConteoAnualDialogo> {
       final acta = ActaConteo(
         negocio: estado.negocio,
         conteo: ConteoFisico(fecha: _fecha, filas: filas),
-        responsable: estado.usuario.trim(),
+        responsable: estado.nombreUsuario.trim(),
         registradaEn: DateTime.now(),
         anual: true,
       );

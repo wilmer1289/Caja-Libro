@@ -65,7 +65,11 @@ class _ArqueoPaginaState extends State<ArqueoPagina> {
         final margen = medidas.maxWidth >= 760 ? 28.0 : 16.0;
 
         final Widget principal;
-        if (abierta == null && estado.fondo == null) {
+        if (abierta == null &&
+            estado.fondo == null &&
+            !estado.permisos.cuentaFondo) {
+          principal = const _EsperaFondo(key: ValueKey('espera-fondo'));
+        } else if (abierta == null && estado.fondo == null) {
           principal = _ContarFondo(
             key: const ValueKey('fondo'),
             usuario: widget.usuario,
@@ -95,10 +99,12 @@ class _ArqueoPaginaState extends State<ArqueoPagina> {
         final resumen = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (estado.fondo != null) ...[
+            // El efectivo del negocio, con lo guardado aparte, lo ve
+            // el administrador; el cajero ve su caja.
+            if (estado.permisos.cuentaFondo && estado.fondo != null) ...[
               _EfectivoNegocioTarjeta(usuario: widget.usuario),
               const SizedBox(height: 20),
-            ] else if (abierta != null) ...[
+            ] else if (estado.permisos.cuentaFondo && abierta != null) ...[
               const _FaltaFondo(),
               const SizedBox(height: 20),
             ],
@@ -173,8 +179,11 @@ class _AbrirCajaState extends State<_AbrirCaja> {
     _arranque = (estado.efectivoNegocio?.enCaja ?? 0) > 0
         ? _Arranque.seguir
         : _Arranque.otro;
+    // El cajero abre su propia caja: el responsable es él.
     _responsable = TextEditingController(
-      text: anterior?.responsable.isNotEmpty == true
+      text: estado.permisos.esCajero
+          ? estado.nombreUsuario
+          : anterior?.responsable.isNotEmpty == true
           ? anterior!.responsable
           : estado.negocio.tesorero,
     );
@@ -255,6 +264,9 @@ class _AbrirCajaState extends State<_AbrirCaja> {
     final quedo = efectivo.enCaja;
     final total = efectivo.total;
     String soles(int c) => Formato.soles(c / 100);
+    // Cuánto hay guardado aparte lo sabe el administrador: el cajero
+    // abre su caja sin ver ese monto.
+    final veGuardado = estado.permisos.cuentaFondo;
 
     final bajada = anterior == null
         ? 'Elige con cuánto empieza. Lo que no pongas en la caja queda '
@@ -281,8 +293,10 @@ class _AbrirCajaState extends State<_AbrirCaja> {
               bajada: bajada,
             ),
             const SizedBox(height: 16),
-            _Disponible(quedo: quedo, guardado: efectivo.guardado),
-            const SizedBox(height: 16),
+            if (veGuardado) ...[
+              _Disponible(quedo: quedo, guardado: efectivo.guardado),
+              const SizedBox(height: 16),
+            ],
             if (quedo > 0) ...[
               _OpcionArranque(
                 icono: Icons.redo_rounded,
@@ -307,7 +321,9 @@ class _AbrirCajaState extends State<_AbrirCaja> {
             _OpcionArranque(
               icono: Icons.edit_outlined,
               titulo: 'Con otro monto',
-              bajada: 'Lo sacas de lo que tienes: hasta ${soles(total)}',
+              bajada: veGuardado
+                  ? 'Lo sacas de lo que tienes: hasta ${soles(total)}'
+                  : 'Lo sacas de lo guardado aparte',
               elegida: _arranque == _Arranque.otro,
               onTap: () => setState(() => _arranque = _Arranque.otro),
             ),
@@ -321,6 +337,7 @@ class _AbrirCajaState extends State<_AbrirCaja> {
                       child: _MontoApertura(
                         conteo: _conteo,
                         disponible: total,
+                        veGuardado: veGuardado,
                         onConteo: (c) => setState(() => _conteo = c),
                         onCambio: () => setState(() => _error = null),
                       ),
@@ -470,6 +487,7 @@ class _MontoApertura extends StatelessWidget {
     required this.disponible,
     required this.onConteo,
     required this.onCambio,
+    this.veGuardado = true,
   });
 
   final Conteo conteo;
@@ -479,6 +497,9 @@ class _MontoApertura extends StatelessWidget {
 
   final ValueChanged<Conteo> onConteo;
   final VoidCallback onCambio;
+
+  /// Si dice cuánto queda guardado: el cajero no lo ve.
+  final bool veGuardado;
 
   @override
   Widget build(BuildContext context) {
@@ -533,18 +554,23 @@ class _MontoApertura extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 8),
-        Text(
-          queda >= 0
-              ? 'Quedan guardados ${Formato.soles(queda / 100)}.'
-              : 'Son ${Formato.soles(-queda / 100)} más de lo que tienes: '
-                    'se suman como plata que entra de afuera.',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: queda >= 0 ? FontWeight.w400 : FontWeight.w600,
-            color: queda >= 0 ? Tokens.texto2 : const Color(0xFF8A6A1F),
+        if (veGuardado || queda < 0) ...[
+          const SizedBox(height: 8),
+          Text(
+            queda >= 0
+                ? 'Quedan guardados ${Formato.soles(queda / 100)}.'
+                : veGuardado
+                ? 'Son ${Formato.soles(-queda / 100)} más de lo que tienes: '
+                      'se suman como plata que entra de afuera.'
+                : 'Es más de lo que hay guardado: lo que falta se suma '
+                      'como plata que entra de afuera.',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: queda >= 0 ? FontWeight.w400 : FontWeight.w600,
+              color: queda >= 0 ? Tokens.texto2 : const Color(0xFF8A6A1F),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -1683,7 +1709,20 @@ class _CajaCerradaState extends State<_CajaCerrada> {
             'responsable y, si hubo, el supervisor.',
             style: TextStyle(fontSize: 12.5, color: Tokens.texto2),
           ),
-          if (!c.cuadra && c.ajusteId == null) ...[
+          // Llevar la diferencia al libro lo decide el administrador.
+          if (!c.cuadra &&
+              c.ajusteId == null &&
+              !context.read<EstadoCaja>().permisos.veLibros) ...[
+            const SizedBox(height: 14),
+            Text(
+              'El administrador decide si el '
+              '${c.hayFaltante ? 'faltante' : 'sobrante'} va al libro.',
+              style: const TextStyle(fontSize: 12.5, color: Tokens.texto2),
+            ),
+          ],
+          if (!c.cuadra &&
+              c.ajusteId == null &&
+              context.read<EstadoCaja>().permisos.veLibros) ...[
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),

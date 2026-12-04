@@ -6,12 +6,13 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../datos/repositorio/repositorio_movimientos.dart';
 import '../../dominio/almacen.dart';
-import '../../dominio/igv.dart';
 import '../../dominio/importe.dart';
 import '../../dominio/mercaderia.dart';
 import '../../dominio/reglas_mercaderia.dart';
 import '../../dominio/tablas_sunat.dart';
+import '../../dominio/precio.dart';
 import '../../estado/estado_caja.dart';
+import '../widgets/ayuda_precio.dart';
 
 /// Alta y edición de un producto, con lo que hay de él y a cuánto se vende.
 ///
@@ -104,9 +105,9 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
     _codigo.text = p?.codigo.isNotEmpty == true
         ? p!.codigo
         : ReglasMercaderia.codigoSugerido(estado.productos);
-    _precio.text = p?.precioSugerido == null
+    _precio.text = p?.precioVenta == null
         ? ''
-        : (p!.precioSugerido! / 100).toStringAsFixed(2);
+        : (p!.precioVenta! / 100).toStringAsFixed(2);
     _tipoExistencia = p?.tipoExistencia ?? TablasSunat.mercaderia;
     _tipoOtro.text = p?.tipoOtro ?? '';
     _unidad = p?.unidad ?? TablasSunat.unidadesSueltas;
@@ -179,6 +180,25 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
 
   int? get _precioLeido =>
       _precio.text.trim().isEmpty ? null : Importe.leer(_precio.text);
+
+  /// El precio escrito, sólo si sirve para hacer cuentas.
+  int? get _precioValido {
+    final precio = _precioLeido;
+    return precio == null || precio <= 0 ? null : precio;
+  }
+
+  /// Lo que costó cada unidad sin IGV, en centavos: el costo que se escribe
+  /// para lo que hay o, si el producto ya se movió, el promedio del kardex.
+  double? _costoParaPrecio(EstadoCaja estado) {
+    if (_pideStock) {
+      final costo = _costoLeido;
+      return costo == null || costo <= 0 ? null : costo / 10000;
+    }
+    final producto = widget.producto;
+    if (producto == null) return null;
+    final saldo = estado.kardex.saldo(producto.id);
+    return ReglasPrecio.costoUnitario(saldo.costo, saldo.cantidad);
+  }
 
   static int? _leerMillonesimas(String texto) {
     final limpio = texto.trim().replaceAll(',', '.');
@@ -335,7 +355,7 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
           unidad: _unidad,
           unidadOtra: _unidadOtra.text,
           stockMinimo: anterior.stockMinimo,
-          precioSugerido: _precioLeido,
+          precioVenta: _precioLeido,
           activo: _activo,
           unidadCompra: _unidadCompra,
           factorCompra: factor,
@@ -418,25 +438,66 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
     return 'Total ${Formato.soles(total / 100)}';
   }
 
-  /// El precio con IGV, para quien piensa en el precio de la vitrina.
-  String get _ayudaPrecio {
-    final precio = _precioLeido;
-    if (precio == null || precio <= 0) return 'Lo que cobras, sin el IGV.';
-    return 'Con IGV: ${Formato.soles(Igv.agregar(precio) / 100)}';
+  /// El precio que paga el cliente, con la ayuda del mínimo y la ganancia
+  /// debajo. Va en su propia fila: junto a otros dos campos no entraba.
+  Widget _campoPrecio(EstadoCaja estado) {
+    // El precio lo pone sólo el administrador: el almacenero lo ve, nada más.
+    if (!estado.permisos.ponePrecio) {
+      final precio = _precioLeido;
+      return Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: Tokens.fondo,
+          borderRadius: BorderRadius.circular(Tokens.radio),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.sell_outlined, size: 18, color: Tokens.texto2),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                precio == null
+                    ? 'Sin precio de venta: lo pone el administrador, y '
+                          'mientras tanto no se vende.'
+                    : 'Precio de venta ${Formato.soles(precio / 100)}, con '
+                          'IGV. Lo cambia el administrador.',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: Tokens.texto2,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _campo(
+          etiqueta: 'Precio de venta (con IGV)',
+          controller: _precio,
+          prefijo: 'S/ ',
+          error: _errorPrecio,
+          teclado: const TextInputType.numberWithOptions(decimal: true),
+          formatters: _soloNumeros,
+        ),
+        AyudaPrecio(
+          costo: _costoParaPrecio(estado),
+          precio: _precioValido,
+          unidad: _abreviatura,
+          avisarSinPrecio: true,
+          onUsar: (centavos) => setState(
+            () => _precio.text = (centavos / 100).toStringAsFixed(2),
+          ),
+        ),
+      ],
+    );
   }
 
-  Widget _filaStockYPrecio(double ancho) {
-    final precio = _campo(
-      etiqueta: 'Precio de venta (sin IGV)',
-      controller: _precio,
-      prefijo: 'S/ ',
-      ayuda: _ayudaPrecio,
-      error: _errorPrecio,
-      teclado: const TextInputType.numberWithOptions(decimal: true),
-      formatters: _soloNumeros,
-    );
-    if (!_pideStock) return precio;
-
+  /// Lo que hay y cuánto costó, para el inventario inicial.
+  Widget _filaStock(double ancho) {
     final cantidad = _campo(
       etiqueta: 'Unidades que hay',
       controller: _cantidad,
@@ -456,8 +517,8 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
       teclado: const TextInputType.numberWithOptions(decimal: true),
       formatters: _soloNumeros,
     );
-    final campos = [cantidad, costo, precio];
-    if (ancho < 560) {
+    final campos = [cantidad, costo];
+    if (ancho < 480) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -612,7 +673,7 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
                     initialValue: _tipoExistencia,
                     isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Tipo de existencia · Tabla 5',
+                      labelText: 'Tipo de existencia',
                       isDense: true,
                     ),
                     items: [
@@ -644,7 +705,7 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
                     initialValue: _unidad,
                     isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Unidad de stock · Tabla 6',
+                      labelText: 'Unidad de stock',
                       isDense: true,
                     ),
                     items: [
@@ -736,7 +797,7 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
                     initialValue: _unidadFactura,
                     isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: 'Unidad de factura electrónica · Catálogo 03',
+                      labelText: 'Unidad de factura electrónica',
                       isDense: true,
                     ),
                     items: [
@@ -758,8 +819,8 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
                     _stockActual(estado),
                     const SizedBox(height: 14),
                   ],
-                  _filaStockYPrecio(ancho),
                   if (_pideStock) ...[
+                    _filaStock(ancho),
                     const SizedBox(height: 8),
                     const Text(
                       'Si escribes unidades, entran hoy al kardex como '
@@ -771,7 +832,9 @@ class _ProductoDialogoState extends State<ProductoDialogo> {
                         color: Tokens.texto2,
                       ),
                     ),
+                    const SizedBox(height: 18),
                   ],
+                  _campoPrecio(estado),
                   if (!nuevo) ...[
                     const SizedBox(height: 8),
                     SwitchListTile.adaptive(

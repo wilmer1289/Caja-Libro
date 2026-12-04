@@ -25,6 +25,8 @@ class BarraLateral extends StatelessWidget {
     this.enMenu = false,
     this.onInventario,
     this.alertasInventario = 0,
+    this.secciones,
+    this.conEstadoDelMes = true,
   });
 
   final int seleccionada;
@@ -39,6 +41,14 @@ class BarraLateral extends StatelessWidget {
   /// La entrada de Inventario sólo aparece arriba del menú lateral móvil.
   final VoidCallback? onInventario;
   final int alertasInventario;
+
+  /// Las secciones que se ofrecen, como posiciones en `Seccion.todas`.
+  /// Null: todas.
+  final List<int>? secciones;
+
+  /// El anillo de cómo va el mes. Es plata del negocio: sólo lo ve quien
+  /// ve los libros.
+  final bool conEstadoDelMes;
 
   /// Ancho del menú del celular.
   static const anchoMenu = 290.0;
@@ -140,7 +150,16 @@ class BarraLateral extends StatelessWidget {
                                     alertas: alertasInventario,
                                     onTap: onInventario!,
                                   ),
-                                for (var i = 0; i < Seccion.todas.length; i++)
+                                for (final i
+                                    in secciones ??
+                                        [
+                                          for (
+                                            var j = 0;
+                                            j < Seccion.todas.length;
+                                            j++
+                                          )
+                                            j,
+                                        ])
                                   _Opcion(
                                     seccion: Seccion.todas[i],
                                     activa: i == seleccionada,
@@ -151,12 +170,13 @@ class BarraLateral extends StatelessWidget {
                             ),
                           ),
                         ),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          child: conTextos && !bajita
-                              ? _EstadoDelMes(resumen: resumen)
-                              : _EstadoDelMesMini(resumen: resumen),
-                        ),
+                        if (conEstadoDelMes)
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            child: conTextos && !bajita
+                                ? _EstadoDelMes(resumen: resumen)
+                                : _EstadoDelMesMini(resumen: resumen),
+                          ),
                       ],
                     ),
                   ),
@@ -234,10 +254,7 @@ class _BotonPlegarState extends State<BotonPlegar> {
 }
 
 class _OpcionInventario extends StatelessWidget {
-  const _OpcionInventario({
-    required this.alertas,
-    required this.onTap,
-  });
+  const _OpcionInventario({required this.alertas, required this.onTap});
 
   final int alertas;
   final VoidCallback onTap;

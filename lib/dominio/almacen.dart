@@ -223,7 +223,7 @@ class Comprobante {
   /// Qué está mal, o null si se puede guardar.
   String? get problema {
     if (TablasSunat.comprobante(tipo) == null) {
-      return 'Elige el tipo de comprobante de la Tabla 10.';
+      return 'Elige el tipo de comprobante.';
     }
     if (formatoSunat) {
       if (!RegExp(r'^[A-Z0-9]{4}$').hasMatch(serie)) {

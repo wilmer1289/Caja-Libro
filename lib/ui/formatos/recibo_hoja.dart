@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/tema.dart';
 import '../../datos/export/exportador_pdf.dart';
 import '../../dominio/boleta.dart';
+import '../../dominio/boleta_dia.dart';
 import '../../dominio/documento.dart';
 import '../../dominio/movimiento.dart';
 import '../../dominio/negocio.dart';
@@ -80,6 +81,29 @@ class BoletaHoja {
       pdf: () => ExportadorPdf.boleta(boleta),
       nombreArchivo: ExportadorPdf.nombreBoleta(boleta),
       pie: 'Operación N° ${movimiento.numero} · A4',
+    );
+  }
+}
+
+/// La boleta del día: una sola por las ventas de hasta S/ 5 que se hicieron
+/// sin comprobante. `medios` dice cómo se pagaron.
+class BoletaDiaHoja {
+  static Future<void> abrir(
+    BuildContext context, {
+    required BoletaDia boleta,
+    required Negocio negocio,
+    required String medios,
+  }) {
+    final b = Boleta.delDia(negocio, boleta, medios: medios);
+    return DocumentoDialogo.abrir(
+      context,
+      hoja: Documentos.boleta(b),
+      pdf: () => ExportadorPdf.boleta(b),
+      nombreArchivo: ExportadorPdf.nombreBoleta(b),
+      pie:
+          'Boleta del día · '
+          '${boleta.operaciones == 1 ? '1 venta' : '${boleta.operaciones} ventas'}'
+          ' · A4',
     );
   }
 }

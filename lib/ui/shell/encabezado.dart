@@ -16,7 +16,10 @@ class Encabezado extends StatelessWidget {
     required this.bajada,
     required this.usuario,
     required this.onSalir,
-    required this.onPerfil,
+    this.rol,
+    this.onPerfil,
+    this.onUsuarios,
+    this.onCambiarClave,
     this.onInventario,
     this.alertasInventario = 0,
     this.acciones = const [],
@@ -31,8 +34,17 @@ class Encabezado extends StatelessWidget {
   final String usuario;
   final VoidCallback onSalir;
 
-  /// Abre los datos del negocio.
-  final VoidCallback onPerfil;
+  /// El rol de quien entró, para el menú. Null si no hay usuarios de la app.
+  final String? rol;
+
+  /// Abre los datos del negocio. Null para quien no los cambia.
+  final VoidCallback? onPerfil;
+
+  /// Abre los usuarios. Sólo para el administrador.
+  final VoidCallback? onUsuarios;
+
+  /// Cambia la propia contraseña. Null si no hay usuarios de la app.
+  final VoidCallback? onCambiarClave;
 
   /// Abre la ventana del inventario; en escritorio aparece junto al menú del negocio.
   final VoidCallback? onInventario;
@@ -138,10 +150,13 @@ class Encabezado extends StatelessWidget {
             ),
           ],
           SizedBox(width: compacto ? 4 : 12),
-          _Usuario(
+          MenuUsuario(
             nombre: usuario,
+            rol: rol,
             onSalir: onSalir,
             onPerfil: onPerfil,
+            onUsuarios: onUsuarios,
+            onCambiarClave: onCambiarClave,
             compacto: compacto || estrecho,
           ),
           ?alFinal,
@@ -175,7 +190,8 @@ class _BotonInventario extends StatelessWidget {
     final aviso = alertas == 0
         ? 'Inventario'
         : 'Inventario · $alertas '
-              '${alertas == 1 ? 'producto' : 'productos'} por reponer';
+              '${alertas == 1 ? 'producto' : 'productos'} por reponer o '
+              'sin precio';
     if (soloIcono) {
       return IconButton(
         tooltip: aviso,
@@ -250,33 +266,81 @@ class _BotonInventario extends StatelessWidget {
 }
 
 /// El usuario con su inicial. Al tocarlo se abre un menú con "Cerrar sesión":
-/// sin esto, una vez adentro no había forma de salir.
-class _Usuario extends StatelessWidget {
-  const _Usuario({
+/// sin esto, una vez adentro no había forma de salir. Arriba dice quién es y
+/// con qué rol; las opciones dependen de lo que ese rol puede hacer.
+class MenuUsuario extends StatelessWidget {
+  const MenuUsuario({
+    super.key,
     required this.nombre,
     required this.onSalir,
-    required this.onPerfil,
-    required this.compacto,
+    this.rol,
+    this.onPerfil,
+    this.onUsuarios,
+    this.onCambiarClave,
+    this.compacto = false,
   });
 
   final String nombre;
+  final String? rol;
   final VoidCallback onSalir;
-  final VoidCallback onPerfil;
+  final VoidCallback? onPerfil;
+  final VoidCallback? onUsuarios;
+  final VoidCallback? onCambiarClave;
   final bool compacto;
 
   @override
   Widget build(BuildContext context) {
-    final inicial = nombre.isEmpty ? '?' : nombre[0].toUpperCase();
+    final limpio = nombre.trim();
+    final inicial = limpio.isEmpty ? '?' : limpio[0].toUpperCase();
+    final rol = this.rol;
 
     return MenuAnchor(
       alignmentOffset: const Offset(0, 6),
       menuChildren: [
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.storefront_outlined, size: 18),
-          onPressed: onPerfil,
-          child: const Text('Datos del negocio'),
-        ),
-        const Divider(height: 8),
+        if (rol != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 18, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  limpio,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Tokens.texto,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  rol,
+                  style: const TextStyle(fontSize: 12, color: Tokens.texto2),
+                ),
+              ],
+            ),
+          ),
+        if (rol != null) const Divider(height: 8),
+        if (onPerfil != null)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.storefront_outlined, size: 18),
+            onPressed: onPerfil,
+            child: const Text('Datos del negocio'),
+          ),
+        if (onUsuarios != null)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.group_outlined, size: 18),
+            onPressed: onUsuarios,
+            child: const Text('Usuarios'),
+          ),
+        if (onCambiarClave != null)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.key_outlined, size: 18),
+            onPressed: onCambiarClave,
+            child: const Text('Cambiar mi contraseña'),
+          ),
+        if (onPerfil != null || onUsuarios != null || onCambiarClave != null)
+          const Divider(height: 8),
         MenuItemButton(
           leadingIcon: const Icon(Icons.logout_rounded, size: 18),
           onPressed: onSalir,

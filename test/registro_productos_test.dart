@@ -13,6 +13,7 @@ import 'package:mi_caja/dominio/pcge.dart';
 import 'package:mi_caja/dominio/reglas_asiento.dart';
 import 'package:mi_caja/dominio/reglas_mercaderia.dart';
 import 'package:mi_caja/estado/estado_caja.dart';
+import 'package:mi_caja/ui/atender/atender_pagina.dart';
 import 'package:mi_caja/ui/historial/acciones_movimiento.dart';
 import 'package:mi_caja/ui/registro/linea_producto.dart';
 import 'package:mi_caja/ui/registro/registro_hoja.dart';
@@ -113,33 +114,42 @@ void main() {
   }
 
   testWidgets(
-    'compra dos productos, aplica descuento y convierte 10 cajas en 120 unidades; luego vende cantidad con costo de kardex',
+    'compra dos productos sin descuento y convierte 10 cajas en 120 unidades; luego vende cantidad con costo de kardex',
     (tester) async {
       final repo = RepositorioDemo();
+      // El precio de venta es lo que paga el cliente: S/ 20 + IGV.
       final tela = await repo.guardarProducto(
         nombre: 'Tela',
         unidad: '07',
         unidadCompra: '12',
         factorCompra: 12000,
-        precioSugerido: 2000,
+        precioVenta: 2360,
       );
-      await repo.guardarProducto(nombre: 'Pintura', precioSugerido: 3000);
+      await repo.guardarProducto(nombre: 'Pintura', precioVenta: 3540);
       final estado = EstadoCaja(repo);
       await estado.cargar();
       estado.ultimoMedio = MedioPago.yape;
       estado.ultimaCategoriaEgreso = 'mercaderia';
-      // Primero una compra (Salió) y después una venta (Entró).
-      var tipo = Tipo.salio;
 
+      // Primero una compra (Salió) y después una venta (Atender).
       await montar(
         tester,
         estado,
         home: Builder(
           builder: (context) => Scaffold(
             body: Center(
-              child: FilledButton(
-                onPressed: () => RegistroHoja.abrir(context, tipo),
-                child: const Text('Abrir registro'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FilledButton(
+                    onPressed: () => RegistroHoja.abrir(context, Tipo.salio),
+                    child: const Text('Abrir registro'),
+                  ),
+                  FilledButton(
+                    onPressed: () => AtenderPagina.abrir(context),
+                    child: const Text('Ir a atender'),
+                  ),
+                ],
               ),
             ),
           ),
@@ -159,8 +169,9 @@ void main() {
       await tester.pumpAndSettle();
       await elegirProducto(tester, 'Tela');
       await tester.enterText(campo('Cantidad').first, '10');
-      await tester.enterText(campo('Importe de la línea').first, '100');
-      await tester.enterText(campo('Descuento').first, '10');
+      // En una compra no hay descuento: la línea es lo que se pagó.
+      expect(campo('Descuento'), findsNothing);
+      await tester.enterText(campo('Importe de la línea').first, '90');
       await tester.pumpAndSettle();
       expect(
         find.textContaining('El inventario recibirá 120 und'),
@@ -203,39 +214,24 @@ void main() {
       final lineaTela = entradas.singleWhere((l) => l.mercaderiaId == tela.id);
       expect(lineaTela.cantidad, 120000);
       expect(lineaTela.importe, 9000);
-      expect(lineaTela.descuento, 1000);
+      expect(lineaTela.descuento, 0);
       expect(estado.stockDisponible(tela.id), 120000);
 
-      // La venta usa el precio sugerido, el stock del kardex y su costo
-      // promedio; no se escribe un costo manual.
-      estado.ultimaCategoriaIngreso = 'ventas';
-      tipo = Tipo.entro;
-      await tester.tap(find.text('Abrir registro'));
+      // La venta usa el precio del producto, el stock del kardex y su
+      // costo promedio: no se escribe ni el monto ni un costo.
+      await tester.tap(find.text('Ir a atender'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, '47.20');
-      await tester.tap(find.text('Continuar'));
+      expect(find.text('Hay 120 und · ${tela.codigo}'), findsOneWidget);
+      await tester.tap(find.text('Tela'));
+      await tester.pump();
+      await tester.tap(find.text('Tela').first);
+      await tester.pump();
+      await tester.tap(find.text('Cobrar S/ 47.20'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Agregar producto'));
-      await tester.pumpAndSettle();
-      await elegirProducto(tester, 'Tela');
-      expect(
-        tester
-            .widget<TextField>(campo('Precio por unidad').first)
-            .controller!
-            .text,
-        '20.00',
-      );
-      await tester.enterText(campo('Cantidad').first, '2');
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Stock disponible'), findsOneWidget);
-      expect(
-        find.textContaining('Costo S/ 1.50, lo calcula el kardex'),
-        findsOneWidget,
-      );
-      expect(find.text('Las líneas cuadran con el monto.'), findsOneWidget);
-
       await completarVoucher(tester);
-      await guardarDesdeVoucher(tester);
+      await tester.ensureVisible(find.text('Cobrar').last);
+      await tester.tap(find.text('Cobrar').last);
+      await tester.pumpAndSettle();
       final movimientos = await repo.listar();
       final venta = movimientos.singleWhere((m) => m.tipo == Tipo.entro);
       expect(venta.centavos, 4720);
@@ -328,12 +324,13 @@ void main() {
     tester,
   ) async {
     final repo = RepositorioDemo();
-    await repo.guardarProducto(nombre: 'Sin stock', precioSugerido: 1000);
+    await repo.guardarProducto(nombre: 'Sin stock', precioVenta: 1180);
     final estado = EstadoCaja(repo);
     await estado.cargar();
     estado.ultimoMedio = MedioPago.yape;
-    estado.ultimaCategoriaIngreso = 'ventas';
 
+    // El formulario de una venta, como al corregir una de antes: las ventas
+    // nuevas van por «Atender», que tampoco deja pasar del stock.
     await montar(
       tester,
       estado,
@@ -341,7 +338,11 @@ void main() {
         builder: (context) => Scaffold(
           body: Center(
             child: FilledButton(
-              onPressed: () => RegistroHoja.abrir(context, Tipo.entro),
+              onPressed: () => RegistroHoja.abrir(
+                context,
+                Tipo.entro,
+                categoriaInicialId: 'ventas',
+              ),
               child: const Text('Abrir registro'),
             ),
           ),
@@ -643,13 +644,13 @@ void main() {
     );
   });
 
-  testWidgets('la opción Venta de exportación guarda la venta sin IGV', (
+  testWidgets('la venta de exportación va en «Más opciones» y sin IGV', (
     tester,
   ) async {
     final repo = RepositorioDemo();
     final producto = await repo.guardarProducto(
       nombre: 'Cacao',
-      precioSugerido: 2000,
+      precioVenta: 2360,
     );
     await repo.registrar(
       tipo: Tipo.salio,
@@ -665,7 +666,6 @@ void main() {
     final estado = EstadoCaja(repo);
     await estado.cargar();
     estado.ultimoMedio = MedioPago.yape;
-    estado.ultimaCategoriaIngreso = 'ventas';
 
     await montar(
       tester,
@@ -674,31 +674,66 @@ void main() {
         builder: (context) => Scaffold(
           body: Center(
             child: FilledButton(
-              onPressed: () => RegistroHoja.abrir(context, Tipo.entro),
-              child: const Text('Abrir registro'),
+              onPressed: () => AtenderPagina.abrir(context),
+              child: const Text('Ir a atender'),
             ),
           ),
         ),
       ),
     );
-    await abrirRegistro(tester);
-    await tester.enterText(find.byType(TextField).first, '20');
-    await tester.tap(find.text('Continuar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Agregar producto'));
-    await tester.pumpAndSettle();
-    await elegirProducto(tester, 'Cacao');
-    await tester.ensureVisible(find.text('Venta de exportación'));
+    Future<void> alCobro() async {
+      await tester.tap(find.text('Ir a atender'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cacao'));
+      await tester.pump();
+      await tester.tap(find.text('Cobrar S/ 23.60'));
+      await tester.pumpAndSettle();
+    }
+
+    // Un negocio que no vende al exterior no ve la opción.
+    await alCobro();
+    expect(find.text('Más opciones'), findsNothing);
+    expect(find.text('Venta de exportación'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await estado.guardarNegocio(
+      estado.negocio.copiarCon(vendeAlExterior: true),
+    );
+    await montar(
+      tester,
+      estado,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: FilledButton(
+              onPressed: () => AtenderPagina.abrir(context),
+              child: const Text('Ir a atender'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await alCobro();
+    await tester.tap(find.text('Más opciones'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Venta de exportación'));
     await tester.pumpAndSettle();
-    expect(find.text('Las líneas cuadran con el monto.'), findsOneWidget);
+    // Sin IGV: se cobra el valor de venta y va con factura.
+    expect(find.text('S/ 20.00'), findsOneWidget);
+    expect(find.text('Venta de exportación: no lleva IGV.'), findsOneWidget);
+    expect(
+      find.text('Una exportación va con factura electrónica (F001).'),
+      findsOneWidget,
+    );
 
     await completarVoucher(tester);
-    await guardarDesdeVoucher(tester);
+    await tester.ensureVisible(find.text('Cobrar').last);
+    await tester.tap(find.text('Cobrar').last);
+    await tester.pumpAndSettle();
     final venta = (await repo.listar()).singleWhere(
       (m) => m.tipo == Tipo.entro,
     );
+    expect(venta.centavos, 2000);
     expect(venta.exportacion, isTrue);
     expect(venta.igvCentavos, 0);
     expect(venta.comprobante?.tipo, '01');
@@ -762,7 +797,7 @@ void main() {
       // El detalle está en el primer paso (Datos); los productos, en el
       // segundo.
       expect(find.text('Productos'), findsWidgets);
-      final detalle = campoPorHint('Ej. Venta del día');
+      final detalle = campoPorHint('Ej. Pago de luz');
       await tester.enterText(detalle, 'Compra corregida');
       await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();

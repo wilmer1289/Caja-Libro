@@ -3,6 +3,7 @@ import 'banco.dart';
 import 'categoria.dart';
 import 'efectivo.dart';
 import 'enums.dart';
+import 'servicio.dart';
 
 /// Un renglón del libro de caja.
 ///
@@ -42,6 +43,9 @@ class Movimiento {
     this.docSerie,
     this.docNumero,
     this.exportacion = false,
+    this.sinComprobante = false,
+    this.servicios = const [],
+    this.clienteFiado,
     this.registradoPor,
     this.anuladoEn,
     this.reemplazadoPor,
@@ -143,6 +147,20 @@ class Movimiento {
   /// Una venta al exterior: no lleva IGV y su costo va a 69111.
   final bool exportacion;
 
+  /// Una venta de hasta S/ 5 que el cliente no pidió con comprobante: no
+  /// lleva boleta ni número. Hasta ese monto la boleta no es obligatoria.
+  final bool sinComprobante;
+
+  /// Lo que se cobró en la venta sin salir del almacén: un delivery, una
+  /// instalación. Cada uno con su importe sin IGV; con las líneas del kardex
+  /// suman el valor de venta.
+  final List<ServicioVendido> servicios;
+
+  /// De quién es la cuenta de fiado: en una venta fiada, el cliente que se
+  /// la llevó; en un cobro de fiado, de quién era la deuda que se paga. Null
+  /// en lo demás y en el cobro de una deuda de antes de la app.
+  final String? clienteFiado;
+
   /// Quién la anotó: el usuario que había entrado a la app.
   final String? registradoPor;
 
@@ -169,7 +187,16 @@ class Movimiento {
   bool get eliminado => eliminadoEn != null;
   bool get anulado => anuladoEn != null;
   double get monto => centavos / 100;
-  Cuenta get cuenta => medio.cuenta;
+
+  /// Caja o banco. Null en una venta fiada: no movió plata.
+  Cuenta? get cuenta => medio.cuenta;
+
+  /// Una venta que el cliente se llevó sin pagar.
+  bool get esFiado => medio == MedioPago.fiado;
+
+  /// Si entró o salió plata. Una venta fiada no: no va en la caja, ni en el
+  /// banco, ni en los formatos 1.1 y 1.2; entra cuando se cobra el fiado.
+  bool get mueveDinero => medio.cuenta != null;
   Categoria get categoria => Categoria.porId(categoriaId);
 
   /// El valor de venta, sin impuesto.
@@ -246,7 +273,11 @@ class Movimiento {
   }
 
   /// Cuánto suma este movimiento al saldo: positivo si entró, negativo si salió.
-  int get efectoEnSaldo => tipo == Tipo.entro ? centavos : -centavos;
+  int get efectoEnSaldo => !mueveDinero
+      ? 0
+      : tipo == Tipo.entro
+      ? centavos
+      : -centavos;
 
   /// Umbral de la Ley de Bancarización. Desde este monto, el efectivo no se
   /// acepta: el formulario no deja guardar y el repositorio lo rechaza.
@@ -324,6 +355,9 @@ class Movimiento {
       docSerie: doc?.serie,
       docNumero: doc?.numero,
       exportacion: exportacion,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      clienteFiado: clienteFiado,
       registradoPor: registradoPor,
       anuladoEn: identical(anuladoEn, _sinCambio)
           ? this.anuladoEn
@@ -347,7 +381,8 @@ class Movimiento {
     'categoria_id': categoriaId,
     'concepto': concepto,
     'medio': medio.name,
-    'cuenta': medio.cuenta.name,
+    // La columna no admite null: lo fiado no está ni en caja ni en banco.
+    'cuenta': medio.cuenta?.name ?? MedioPago.fiado.name,
     'fecha': fecha.millisecondsSinceEpoch,
     'creado_en': creadoEn.millisecondsSinceEpoch,
     'actualizado_en': actualizadoEn.millisecondsSinceEpoch,
@@ -371,6 +406,9 @@ class Movimiento {
     'doc_serie': docSerie,
     'doc_numero': docNumero,
     'exportacion': exportacion ? 1 : 0,
+    'sin_comprobante': sinComprobante ? 1 : 0,
+    'servicios': ServicioVendido.aTexto(servicios),
+    'cliente_fiado': clienteFiado,
     'registrado_por': registradoPor,
     'anulado_en': anuladoEn?.millisecondsSinceEpoch,
     'reemplazado_por': reemplazadoPor,
@@ -415,6 +453,9 @@ class Movimiento {
       docSerie: m['doc_serie'] as String?,
       docNumero: m['doc_numero'] as String?,
       exportacion: m['exportacion'] == 1,
+      sinComprobante: m['sin_comprobante'] == 1,
+      servicios: ServicioVendido.desdeTexto(m['servicios'] as String?),
+      clienteFiado: m['cliente_fiado'] as String?,
       registradoPor: m['registrado_por'] as String?,
       anuladoEn: m['anulado_en'] == null ? null : fecha(m['anulado_en']),
       reemplazadoPor: m['reemplazado_por'] as String?,

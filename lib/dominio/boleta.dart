@@ -1,4 +1,5 @@
 import 'almacen.dart';
+import 'boleta_dia.dart';
 import 'categoria.dart';
 import 'enums.dart';
 import 'igv.dart';
@@ -8,6 +9,7 @@ import 'movimiento.dart';
 import 'negocio.dart';
 import 'recibo.dart';
 import 'reglas_mercaderia.dart';
+import 'servicio.dart';
 import 'tablas_sunat.dart';
 
 /// Una línea del comprobante: cantidad, unidad, descripción y valores.
@@ -70,6 +72,23 @@ class ItemComprobante {
       ),
   ];
 
+  /// Los servicios de una venta: uno por línea, como una unidad de
+  /// servicio (ZZ).
+  static List<ItemComprobante> deServicios(
+    Iterable<ServicioVendido> servicios,
+  ) => [
+    for (final s in servicios)
+      ItemComprobante(
+        cantidad: Cantidad.escala,
+        unidad: unidadServicio,
+        descripcion: s.descripcion,
+        valorVenta: s.importe,
+      ),
+  ];
+
+  /// La unidad de los servicios en la factura (catálogo 03).
+  static const unidadServicio = 'ZZ';
+
   static ItemComprobante _item(
     Mercaderia? p,
     String id,
@@ -102,19 +121,73 @@ class Boleta {
     required this.negocio,
     required this.movimiento,
     this.items = const [],
+    this.medios,
+    this.nota,
   });
+
+  /// La boleta del día: una sola línea con el total de las ventas de hasta
+  /// S/ 5 que se hicieron sin comprobante. `medios` dice cómo se pagaron.
+  factory Boleta.delDia(
+    Negocio negocio,
+    BoletaDia boleta, {
+    String medios = 'Varios',
+  }) {
+    final movimiento = Movimiento(
+      id: boleta.id,
+      numero: 0,
+      tipo: Tipo.entro,
+      centavos: boleta.centavos,
+      categoriaId: Categoria.ventas.id,
+      concepto: boleta.descripcion,
+      medio: MedioPago.efectivo,
+      fecha: boleta.fecha,
+      creadoEn: boleta.emitidaEn,
+      actualizadoEn: boleta.emitidaEn,
+      igvCentavos: boleta.igvCentavos,
+      docTipo: TablasSunat.boleta,
+      docSerie: boleta.serie,
+      docNumero: '${boleta.numero}',
+      sync: EstadoSync.local,
+    );
+    return Boleta(
+      negocio: negocio,
+      movimiento: movimiento,
+      items: [
+        ItemComprobante(
+          cantidad: Cantidad.escala,
+          unidad: TablasSunat.unidadFacturaSuelta,
+          descripcion: boleta.descripcion,
+          valorVenta: boleta.baseCentavos,
+        ),
+      ],
+      medios: medios,
+      nota:
+          'Boleta del día: resume las ventas de hasta S/ 5.00 que no '
+          'llevaron comprobante.',
+    );
+  }
 
   final Negocio negocio;
   final Movimiento movimiento;
 
-  /// Los productos de la venta. Sin ellos, el comprobante lleva una sola
-  /// línea con la descripción del movimiento (un servicio, o una venta de
-  /// antes del inventario).
+  /// Los productos y servicios de la venta. Sin ellos, el comprobante lleva
+  /// una sola línea con la descripción del movimiento (una venta de antes
+  /// del inventario).
   final List<ItemComprobante> items;
+
+  /// Cómo se pagó, cuando no es un solo medio: en la boleta del día.
+  final String? medios;
+
+  /// Una línea más al pie del documento.
+  final String? nota;
 
   /// Desde este monto, el comprobante lleva el nombre y el documento del
   /// cliente. Por debajo es opcional y sale "Clientes varios".
   static const umbralIdentificacionCentavos = 70000; // S/ 700.00
+
+  /// Hasta este monto, si el cliente no la pide, la venta puede quedar sin
+  /// boleta (Reglamento de Comprobantes de Pago, artículo 4).
+  static const topeSinComprobanteCentavos = 500; // S/ 5.00
 
   /// La serie de la boleta de control interno de antes del inventario.
   static const serie = 'B001';
@@ -224,6 +297,12 @@ class Boleta {
   String get montoEnLetras => MontoEnLetras.soles(total);
 
   String get medioDetallado => medioConDetalle(movimiento);
+
+  /// Lo que va en «MEDIO DE PAGO».
+  String get medioDePago => medios ?? movimiento.medio.etiqueta;
+
+  /// CONTADO, o CRÉDITO si el cliente se la llevó fiada.
+  String get formaDePago => movimiento.esFiado ? 'CRÉDITO' : 'CONTADO';
 
   /// Tasa que se imprime junto al IGV.
   static int get tasaIgvPorcentaje => (Igv.tasa * 100).round();

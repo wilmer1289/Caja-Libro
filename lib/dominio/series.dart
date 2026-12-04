@@ -43,6 +43,7 @@ class Series {
         .where(
           (m) =>
               !m.eliminado &&
+              m.mueveDinero &&
               m.fecha.isBefore(manana) &&
               (inicioPeriodo == null || !m.fecha.isBefore(inicioPeriodo)),
         )
@@ -90,7 +91,7 @@ class Series {
 
     final acumulado = <String, int>{};
     for (final m in movimientos) {
-      if (m.eliminado || m.tipo != Tipo.salio) continue;
+      if (m.eliminado || !m.mueveDinero || m.tipo != Tipo.salio) continue;
       if (m.fecha.year != referencia.year ||
           m.fecha.month != referencia.month) {
         continue;
@@ -122,7 +123,7 @@ class Series {
     }
 
     for (final m in movimientos) {
-      if (m.eliminado) continue;
+      if (m.eliminado || !m.mueveDinero) continue;
       final clave = DateTime(m.fecha.year, m.fecha.month);
       final actual = resultado[clave];
       if (actual == null) continue; // fuera de la ventana

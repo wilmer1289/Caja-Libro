@@ -25,8 +25,8 @@ const duracionFestejo = Duration(milliseconds: 700);
 /// personajes y el formulario—. La disposición la resuelven `LoginEscritorio`
 /// y `LoginMovil`, que no comparten una sola línea de lógica con esto.
 ///
-/// No hay pantalla de registro a propósito: las cuentas se crean a mano desde
-/// la consola de Firebase.
+/// No hay pantalla de registro a propósito: las cuentas las crea el
+/// administrador desde «Usuarios».
 class LoginPagina extends StatefulWidget {
   const LoginPagina({
     super.key,
@@ -38,8 +38,8 @@ class LoginPagina extends StatefulWidget {
   /// poder pasar de cuentas fijas a Firebase sin tocar esta pantalla.
   final Autenticador autenticador;
 
-  /// Recibe el nombre del usuario que entró.
-  final ValueChanged<String> onEntrar;
+  /// Recibe quién entró: su nombre y, si es un usuario de la app, su cuenta.
+  final ValueChanged<EntradaOk> onEntrar;
 
   @override
   State<LoginPagina> createState() => _LoginPaginaState();
@@ -168,7 +168,7 @@ class _LoginPaginaState extends State<LoginPagina> {
     if (!mounted) return;
 
     switch (resultado) {
-      case EntradaOk(:final nombre):
+      case final EntradaOk entrada:
         // Un instante de festejo antes de pasar: los personajes saltan y
         // dicen "¡Vamos!". Es el premio por entrar, y dura menos de un segundo.
         HapticFeedback.lightImpact();
@@ -178,7 +178,7 @@ class _LoginPaginaState extends State<LoginPagina> {
         });
         await Future<void>.delayed(duracionFestejo);
         if (!mounted) return;
-        widget.onEntrar(nombre);
+        widget.onEntrar(entrada);
       case EntradaFallida(:final mensaje):
         HapticFeedback.mediumImpact();
         setState(() {
@@ -189,14 +189,15 @@ class _LoginPaginaState extends State<LoginPagina> {
     }
   }
 
-  /// No hay recuperación automática porque las cuentas se crean a mano.
+  /// No hay recuperación automática: la contraseña nueva la pone el
+  /// administrador, y al entrar uno elige la suya.
   void _avisarOlvido() {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(
           content: Text(
-            'Pídele una contraseña nueva a quien administra las cuentas.',
+            'Pídele al administrador que te ponga una contraseña nueva.',
           ),
         ),
       );

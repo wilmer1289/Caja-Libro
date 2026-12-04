@@ -41,6 +41,8 @@ class Negocio {
     this.tesorero = '',
     this.metodoValuacion = MetodoValuacion.promedio,
     this.kardexDesde,
+    this.vendeAlExterior = false,
+    this.margenGanancia = margenPorDefecto,
   });
 
   /// "LIBERTAD SA", o el nombre de la bodega.
@@ -73,6 +75,19 @@ class Negocio {
   /// mientras no se puso ninguno.
   final DateTime? kardexDesde;
 
+  /// Si vende al exterior. Sólo entonces «Cobrar» ofrece la venta de
+  /// exportación, que no lleva IGV: a una bodega no le sirve verla.
+  final bool vendeAlExterior;
+
+  /// La ganancia que se sugiere al poner un precio, en porcentaje sobre el
+  /// costo sin IGV: con 20, un costo de S/ 30 sugiere S/ 36 más el IGV.
+  final int margenGanancia;
+
+  static const margenPorDefecto = 20;
+
+  /// Las ganancias que se pueden elegir para la sugerencia.
+  static const margenes = [10, 15, 20, 25, 30, 35, 40, 50, 60, 80, 100];
+
   static const vacio = Negocio();
 
   /// Con esto alcanza para emitir el Formato 1.1 y los recibos.
@@ -102,6 +117,8 @@ class Negocio {
     String? tesorero,
     MetodoValuacion? metodoValuacion,
     DateTime? kardexDesde,
+    bool? vendeAlExterior,
+    int? margenGanancia,
   }) {
     return Negocio(
       razonSocial: razonSocial ?? this.razonSocial,
@@ -115,6 +132,8 @@ class Negocio {
       tesorero: tesorero ?? this.tesorero,
       metodoValuacion: metodoValuacion ?? this.metodoValuacion,
       kardexDesde: kardexDesde ?? this.kardexDesde,
+      vendeAlExterior: vendeAlExterior ?? this.vendeAlExterior,
+      margenGanancia: margenGanancia ?? this.margenGanancia,
     );
   }
 
@@ -131,6 +150,8 @@ class Negocio {
     'tesorero': tesorero,
     'metodo_valuacion': metodoValuacion.name,
     'kardex_desde': kardexDesde?.millisecondsSinceEpoch,
+    'vende_exterior': vendeAlExterior ? 1 : 0,
+    'margen_ganancia': margenGanancia,
   };
 
   factory Negocio.desdeMapa(Map<String, Object?> m) => Negocio(
@@ -149,5 +170,7 @@ class Negocio {
     kardexDesde: m['kardex_desde'] == null
         ? null
         : DateTime.fromMillisecondsSinceEpoch(m['kardex_desde']! as int),
+    vendeAlExterior: m['vende_exterior'] == 1,
+    margenGanancia: (m['margen_ganancia'] as int?) ?? margenPorDefecto,
   );
 }

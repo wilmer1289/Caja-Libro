@@ -130,7 +130,10 @@ void main() {
         ..remove('exportacion')
         ..remove('registrado_por')
         ..remove('anulado_en')
-        ..remove('reemplazado_por');
+        ..remove('reemplazado_por')
+        ..remove('sin_comprobante')
+        ..remove('servicios')
+        ..remove('cliente_fiado');
       await db.insert('movimientos', viejo);
       await db.insert('movimientos', {
         ...viejo,
@@ -194,11 +197,14 @@ void main() {
           'registrado_por',
           'anulado_en',
           'reemplazado_por',
+          'servicios',
+          'cliente_fiado',
         ]) {
           expect(fila.remove(campo), isNull);
         }
         // La v9 marca todo lo de antes como venta local, no exportación.
         expect(fila.remove('exportacion'), 0);
+        expect(fila.remove('sin_comprobante'), 0);
         expect(
           fila,
           i == 0
@@ -338,18 +344,21 @@ void main() {
         return m;
       }
 
-      test('desde P4 ya no se registran ventas ni compras sin productos', () async {
-        final tela = await repo.agregarMercaderia('Tela');
-        await expectLater(
-          registrar(mercaderia: tela.id, costo: 5000),
-          throwsArgumentError,
-        );
-        await expectLater(
-          registrar(categoria: 'mercaderia', mercaderia: tela.id),
-          throwsArgumentError,
-        );
-        expect(await repo.listar(), isEmpty);
-      });
+      test(
+        'desde P4 ya no se registran ventas ni compras sin productos',
+        () async {
+          final tela = await repo.agregarMercaderia('Tela');
+          await expectLater(
+            registrar(mercaderia: tela.id, costo: 5000),
+            throwsArgumentError,
+          );
+          await expectLater(
+            registrar(categoria: 'mercaderia', mercaderia: tela.id),
+            throwsArgumentError,
+          );
+          expect(await repo.listar(), isEmpty);
+        },
+      );
 
       test(
         'datos y comprobantes sobreviven edición, borrado y deshacer',

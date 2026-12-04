@@ -312,12 +312,12 @@ class Documentos {
         CeldasDoc([
           ('FECHA DE EMISIÓN', Formato.fecha(m.fecha)),
           ('HORA', Formato.hora(m.creadoEn)),
-          ('MEDIO DE PAGO', m.medio.etiqueta),
+          ('MEDIO DE PAGO', boleta.medioDePago),
           ('MONEDA', 'SOLES'),
           if (m.exportacion)
             ('OPERACIÓN', 'EXPORTACIÓN')
           else
-            ('FORMA DE PAGO', 'CONTADO'),
+            ('FORMA DE PAGO', boleta.formaDePago),
         ]),
         const EspacioDoc(8),
         TablaDoc(
@@ -346,11 +346,14 @@ class Documentos {
         ),
         const EspacioDoc(16),
         PieDoc(
-          electronica
-              ? 'Representación impresa de la ${boleta.nombre.toLowerCase()}.'
-                    '   ¡Gracias por su compra!'
-              : 'Boleta de venta de control interno del negocio, emitida '
-                    'antes del inventario.   ¡Gracias por su compra!',
+          [
+            ?boleta.nota,
+            electronica
+                ? 'Representación impresa de la '
+                      '${boleta.nombre.toLowerCase()}.   ¡Gracias por su compra!'
+                : 'Boleta de venta de control interno del negocio, emitida '
+                      'antes del inventario.   ¡Gracias por su compra!',
+          ].join('   '),
         ),
       ],
     );

@@ -100,8 +100,12 @@ class ComprobantesRegistro extends StatelessWidget {
     required this.enEfectivo,
     required this.emiteBoleta,
     required this.exigeCliente,
+    this.titulo = 'Comprobantes',
   });
 
+  /// En «Cobrar» el comprobante se elige arriba; acá queda el recibo, que es
+  /// de uso interno.
+  final String titulo;
   final Tipo tipo;
   final bool conRecibo;
   final ValueChanged<bool> onRecibo;
@@ -202,7 +206,7 @@ class ComprobantesRegistro extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const EtiquetaRegistro('Comprobantes'),
+        EtiquetaRegistro(titulo),
         interruptor(
           icono: Icons.receipt_long_rounded,
           titulo: 'Recibo interno',
@@ -246,12 +250,21 @@ class CabeceraRegistro extends StatelessWidget {
     required this.color,
     required this.enDialogo,
     required this.onCerrar,
+    this.titulo,
+    this.bajada,
+    this.icono,
   });
 
   final bool entro;
   final Color color;
   final bool enDialogo;
   final VoidCallback onCerrar;
+
+  /// Para «Cobrar», que no es un registro suelto: su título, su frase y su
+  /// ícono. Sin ellos, «Entró plata» o «Salió plata».
+  final String? titulo;
+  final String? bajada;
+  final IconData? icono;
 
   @override
   Widget build(BuildContext context) {
@@ -264,14 +277,15 @@ class CabeceraRegistro extends StatelessWidget {
         borderRadius: BorderRadius.circular(enDialogo ? 14 : 11),
       ),
       child: Icon(
-        entro ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+        this.icono ??
+            (entro ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded),
         color: enDialogo ? Colors.white : color,
         size: enDialogo ? 24 : 20,
       ),
     );
 
     final titulo = Text(
-      entro ? 'Entró plata' : 'Salió plata',
+      this.titulo ?? (entro ? 'Entró plata' : 'Salió plata'),
       style: TextStyle(
         fontSize: enDialogo ? 21 : 19,
         fontWeight: FontWeight.w800,
@@ -310,9 +324,11 @@ class CabeceraRegistro extends StatelessWidget {
                 titulo,
                 const SizedBox(height: 2),
                 Text(
-                  entro
-                      ? 'Una venta, un cobro o cualquier plata que llegó'
-                      : 'Una compra, un pago o cualquier plata que se fue',
+                  bajada ??
+                      (entro
+                          ? 'Un cobro, un adelanto o cualquier plata que '
+                                'llegó. Las ventas van por «Atender».'
+                          : 'Una compra, un pago o cualquier plata que se fue'),
                   style: const TextStyle(fontSize: 13, color: Tokens.texto2),
                 ),
               ],
@@ -353,14 +369,16 @@ class CategoriasRegistro extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Se lee del estado para redibujar cuando se agrega una categoría.
-    context.watch<EstadoCaja>();
+    // Se lee del estado para redibujar cuando se agrega una categoría. Cada
+    // rol ve sólo las que puede usar: el cajero, sus cobros y los gastos
+    // chicos del día.
+    final permisos = context.watch<EstadoCaja>().permisos;
 
     final visibles = [
       ...Categoria.comunesDe(tipo),
       ...Categoria.propiasDe(tipo),
-    ];
-    final resto = Categoria.restoDe(tipo);
+    ].where(permisos.usaCategoria).toList();
+    final resto = Categoria.restoDe(tipo).where(permisos.usaCategoria).toList();
 
     // Si la elegida no está a la vista, se agrega a las fichas para que se
     // vea seleccionada en vez de quedar escondida dentro del menú.
@@ -401,7 +419,7 @@ class CategoriasRegistro extends StatelessWidget {
             ],
             builder: (context, menu, _) => ActionChip(
               avatar: const Icon(Icons.more_horiz_rounded, size: 18),
-              label: const Text('Otra'),
+              label: const Text('Más opciones'),
               onPressed: () => menu.isOpen ? menu.close() : menu.open(),
             ),
           ),
@@ -436,22 +454,33 @@ class MediosRegistro extends StatelessWidget {
     super.key,
     required this.elegido,
     required this.onElegir,
+    this.conFiado = false,
+    this.soloEfectivo = false,
   });
 
   final MedioPago elegido;
   final ValueChanged<MedioPago> onElegir;
 
+  /// En «Cobrar» se puede fiar: el cliente paga después.
+  final bool conFiado;
+
+  /// Sólo efectivo: los gastos que paga el cajero salen de su caja.
+  final bool soloEfectivo;
+
   @override
   Widget build(BuildContext context) {
+    final ofrecidos = soloEfectivo
+        ? const [MedioPago.efectivo]
+        : [...MedioPago.disponibles, if (conFiado) MedioPago.fiado];
     // Un medio que ya no se ofrece (cheque, "otro") sólo aparece si es el que
     // viene recordado, para que no quede elegido algo invisible.
-    final extra = MedioPago.disponibles.contains(elegido) ? null : elegido;
+    final extra = ofrecidos.contains(elegido) ? null : elegido;
 
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
-        for (final m in [...MedioPago.disponibles, ?extra])
+        for (final m in [...ofrecidos, ?extra])
           ChoiceChip(
             label: Text(m.etiqueta),
             selected: elegido == m,
@@ -539,64 +568,6 @@ class InterruptorIgv extends StatelessWidget {
           style: const TextStyle(fontSize: 12, color: Tokens.texto2),
         ),
       ),
-    );
-  }
-}
-
-/// La sección plegada con los datos que piden los formatos oficiales.
-class MasDatosRegistro extends StatelessWidget {
-  const MasDatosRegistro({
-    super.key,
-    required this.abierto,
-    required this.onCambiar,
-    required this.children,
-  });
-
-  final bool abierto;
-  final ValueChanged<bool> onCambiar;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextButton.icon(
-          onPressed: () => onCambiar(!abierto),
-          style: TextButton.styleFrom(
-            foregroundColor: Tokens.texto2,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(0, 40),
-            textStyle: const TextStyle(
-              fontFamily: Tokens.tipografia,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          icon: AnimatedRotation(
-            turns: abierto ? 0.5 : 0,
-            duration: const Duration(milliseconds: 180),
-            child: const Icon(Icons.expand_more_rounded, size: 18),
-          ),
-          label: const Text('Datos para el comprobante'),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: abierto
-              ? Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: children,
-                  ),
-                )
-              : const SizedBox(width: double.infinity),
-        ),
-      ],
     );
   }
 }

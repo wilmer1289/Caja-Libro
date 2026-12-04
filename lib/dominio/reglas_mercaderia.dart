@@ -86,10 +86,10 @@ class ReglasMercaderia {
       throw ArgumentError('Ya hay un producto con el código $codigo.');
     }
     if (TablasSunat.tipoExistencia(producto.tipoExistencia) == null) {
-      throw ArgumentError('Elige el tipo de existencia de la Tabla 5.');
+      throw ArgumentError('Elige el tipo de existencia.');
     }
     if (TablasSunat.unidad(producto.unidad) == null) {
-      throw ArgumentError('Elige la unidad de medida de la Tabla 6.');
+      throw ArgumentError('Elige la unidad de medida.');
     }
     final otroTipo = producto.tipoExistencia == TablasSunat.otraExistencia;
     final otraUnidad = producto.unidad == TablasSunat.otraUnidad;
@@ -125,16 +125,14 @@ class ReglasMercaderia {
         !Cantidad.esEntera(producto.stockMinimo)) {
       throw ArgumentError('El stock mínimo va sin decimales en esta unidad.');
     }
-    final precio = producto.precioSugerido;
+    final precio = producto.precioVenta;
     if (precio != null && (precio <= 0 || precio > Importe.maximoCentavos)) {
-      throw ArgumentError('El precio sugerido tiene que ser mayor que cero.');
+      throw ArgumentError('El precio de venta tiene que ser mayor que cero.');
     }
     _validarUnidadDeCompra(producto);
     final factura = producto.unidadFactura.trim().toUpperCase();
     if (factura.isNotEmpty && TablasSunat.unidadFactura(factura) == null) {
-      throw ArgumentError(
-        'Elige la unidad de la factura electrónica del catálogo 03.',
-      );
+      throw ArgumentError('Elige la unidad de la factura electrónica.');
     }
     return producto.copiarCon(
       nombre: nombre,
@@ -164,7 +162,7 @@ class ReglasMercaderia {
       );
     }
     if (TablasSunat.unidad(unidad) == null) {
-      throw ArgumentError('Elige la unidad de compra de la Tabla 6.');
+      throw ArgumentError('Elige la unidad de compra.');
     }
     if (unidad == producto.unidad) {
       throw ArgumentError(
@@ -464,12 +462,17 @@ class ReglasMercaderia {
   }
 
   /// Cómo se nombran los productos de una operación en su descripción:
-  /// "Ponchos", "Ponchos y Mantas", "Ponchos y 2 productos más".
-  static String descripcionDe(List<String> nombres) {
+  /// "Ponchos", "Ponchos y Mantas", "Ponchos y 2 productos más". Si entre
+  /// los nombres hay servicios, "Ponchos y 2 más".
+  static String descripcionDe(
+    List<String> nombres, {
+    bool conServicios = false,
+  }) {
     if (nombres.isEmpty) return '';
     if (nombres.length == 1) return nombres.single;
     if (nombres.length == 2) return '${nombres[0]} y ${nombres[1]}';
-    return '${nombres.first} y ${nombres.length - 1} productos más';
+    final mas = conServicios ? 'más' : 'productos más';
+    return '${nombres.first} y ${nombres.length - 1} $mas';
   }
 
   /// Un motivo de merma, desmedro o ajuste: obligatorio y corto.

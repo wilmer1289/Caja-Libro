@@ -8,18 +8,23 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../dominio/enums.dart';
 import '../../dominio/almacen.dart';
+import '../../dominio/boleta_dia.dart';
+import '../../dominio/fiado.dart';
 import '../../dominio/kardex.dart';
 import '../../dominio/jornada.dart';
 import '../../dominio/mayor.dart';
+import '../../dominio/mercaderia.dart';
 import '../../dominio/movimiento.dart';
 import '../../dominio/resumen.dart';
 import '../../dominio/series.dart';
 import '../../estado/estado_caja.dart';
+import '../atender/atender_pagina.dart';
+import '../fiado/fiados_ventana.dart';
+import '../formatos/boleta_del_dia.dart';
 import '../historial/acciones_movimiento.dart';
 import '../inventario/inventario_ventana.dart';
 import '../login/personajes.dart';
 import '../negocio/negocio_pagina.dart';
-import '../registro/registro_hoja.dart';
 import '../shell/secciones.dart';
 import '../widgets/al_entrar.dart';
 import '../widgets/aparece.dart';
@@ -87,6 +92,37 @@ class DashboardPagina extends StatelessWidget {
                 onTap: () => InventarioVentana.abrir(context),
               ),
             ),
+            if (estado.sinPrecio.isNotEmpty) ...[
+              SizedBox(height: separacion),
+              Aparece(
+                retraso: const Duration(milliseconds: 70),
+                child: _TarjetaSinPrecio(
+                  productos: estado.sinPrecio,
+                  onTap: () => InventarioVentana.abrir(context),
+                ),
+              ),
+            ],
+            if (estado.diasSinBoleta.isNotEmpty) ...[
+              SizedBox(height: separacion),
+              Aparece(
+                retraso: const Duration(milliseconds: 72),
+                child: _TarjetaBoletaDia(
+                  dias: estado.diasSinBoleta,
+                  onEmitir: (dia) => BoletaDelDia.emitir(context, dia),
+                ),
+              ),
+            ],
+            if (estado.deudores.isNotEmpty) ...[
+              SizedBox(height: separacion),
+              Aparece(
+                retraso: const Duration(milliseconds: 74),
+                child: _TarjetaFiado(
+                  deudores: estado.deudores,
+                  total: estado.totalFiado,
+                  onTap: () => FiadosVentana.abrir(context),
+                ),
+              ),
+            ],
             SizedBox(height: separacion),
             Aparece(
               retraso: const Duration(milliseconds: 80),
@@ -216,6 +252,251 @@ class _TarjetaProductosPorReponer extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Productos que todavía no tienen precio: no se pueden vender. Sólo
+/// aparece cuando hay alguno.
+class _TarjetaSinPrecio extends StatelessWidget {
+  const _TarjetaSinPrecio({required this.productos, required this.onTap});
+
+  final List<Mercaderia> productos;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cuantos = productos.length;
+    return Material(
+      color: Tokens.superficie,
+      borderRadius: BorderRadius.circular(Tokens.radioGrande),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Tokens.radioGrande),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Tokens.radioGrande),
+            border: Border.all(color: Tokens.salio.withValues(alpha: .35)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Tokens.salio.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(Icons.sell_outlined, color: Tokens.salio),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      cuantos == 1
+                          ? 'Falta definir el precio de 1 producto'
+                          : 'Falta definir el precio de $cuantos productos',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: Tokens.texto,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'No se pueden vender hasta que tengan precio: '
+                      '${productos.take(3).map((p) => p.nombre).join(' · ')}'
+                      '${cuantos > 3 ? '…' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Tokens.texto2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.chevron_right_rounded, color: Tokens.texto2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lo que los clientes se llevaron fiado y todavía deben. Sólo aparece si
+/// alguien debe algo.
+class _TarjetaFiado extends StatelessWidget {
+  const _TarjetaFiado({
+    required this.deudores,
+    required this.total,
+    required this.onTap,
+  });
+
+  final List<CuentaFiado> deudores;
+  final int total;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cuantos = deudores.length;
+    return Material(
+      color: Tokens.superficie,
+      borderRadius: BorderRadius.circular(Tokens.radioGrande),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Tokens.radioGrande),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Tokens.radioGrande),
+            border: Border.all(color: Tokens.fiado.withValues(alpha: .30)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: Tokens.fiado.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.handshake_outlined,
+                  color: Tokens.fiado,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Te deben ${Formato.soles(total / 100)} · '
+                      '${cuantos == 1 ? '1 cliente' : '$cuantos clientes'}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: Tokens.texto,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      deudores
+                          .take(3)
+                          .map(
+                            (c) => '${c.nombre} ${Formato.soles(c.debe / 100)}',
+                          )
+                          .join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Tokens.texto2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(Icons.chevron_right_rounded, color: Tokens.texto2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Las ventas de hasta S/ 5 que se hicieron sin comprobante esperan su
+/// boleta del día. Muestra el día más viejo que falta; si ya pasó, avisa
+/// con más fuerza.
+class _TarjetaBoletaDia extends StatelessWidget {
+  const _TarjetaBoletaDia({required this.dias, required this.onEmitir});
+
+  final List<DiaSinBoleta> dias;
+  final ValueChanged<DiaSinBoleta> onEmitir;
+
+  @override
+  Widget build(BuildContext context) {
+    final dia = dias.first;
+    final hoy = BoletasDelDia.diaDe(DateTime.now());
+    final atrasada = dia.fecha.isBefore(hoy);
+    final otros = dias.length - 1;
+    final ventas = dia.cantidad == 1 ? '1 venta' : '${dia.cantidad} ventas';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Tokens.superficie,
+        borderRadius: BorderRadius.circular(Tokens.radioGrande),
+        border: Border.all(
+          color: atrasada ? Tokens.marca.withValues(alpha: .45) : Tokens.borde,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: (atrasada ? Tokens.marca : Tokens.entro).withValues(
+                alpha: .10,
+              ),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(
+              Icons.receipt_long_outlined,
+              color: atrasada ? Tokens.marcaOscura : Tokens.entro,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  atrasada
+                      ? 'Falta la boleta del día del '
+                            '${Formato.fechaCorta(dia.fecha)}'
+                      : 'Boleta del día de hoy',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Tokens.texto,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '$ventas de hasta S/ 5.00 sin comprobante · '
+                  '${Formato.soles(dia.centavos / 100)}'
+                  '${otros > 0 ? ' · y ${otros == 1 ? 'otro día' : '$otros días más'}' : ''}'
+                  '${atrasada ? '' : '. Al terminar el día emite una sola boleta por todas.'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5, color: Tokens.texto2),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          FilledButton(
+            onPressed: () => onEmitir(dia),
+            style: FilledButton.styleFrom(
+              backgroundColor: atrasada ? Tokens.marcaOscura : Tokens.entro,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            child: const Text('Emitir'),
+          ),
+        ],
       ),
     );
   }
@@ -1190,13 +1471,13 @@ class _Bienvenida extends StatelessWidget {
                         ),
                         const SizedBox(height: 22),
                         FilledButton.icon(
-                          onPressed: () => _registrarPrimero(context),
+                          onPressed: () => _atenderPrimero(context),
                           style: FilledButton.styleFrom(
-                            backgroundColor: Tokens.entro,
+                            backgroundColor: Tokens.marca,
                             padding: const EdgeInsets.symmetric(horizontal: 22),
                           ),
-                          icon: const Icon(Icons.arrow_upward_rounded),
-                          label: const Text('Registrar mi primera venta'),
+                          icon: const Icon(Icons.point_of_sale_rounded),
+                          label: const Text('Hacer mi primera venta'),
                         ),
                       ],
                     ),
@@ -1210,20 +1491,12 @@ class _Bienvenida extends StatelessWidget {
     );
   }
 
-  Future<void> _registrarPrimero(BuildContext context) async {
-    // Lleva directo al caso más común de una bodega: una venta.
-    final mensajero = ScaffoldMessenger.of(context);
-    final guardado = await RegistroHoja.abrir(
-      context,
-      Tipo.entro,
-      onAbrirCaja: onIrA == null ? null : () => onIrA!(Seccion.iArqueo),
-    );
-    if (guardado != null) {
-      mensajero.showSnackBar(
-        const SnackBar(content: Text('¡Listo! Tu primera venta quedó anotada')),
-      );
-    }
-  }
+  /// Lleva directo al caso más común de una tienda: una venta. «Atender»
+  /// confirma el cobro y, sin productos, lleva a agregarlos.
+  Future<void> _atenderPrimero(BuildContext context) => AtenderPagina.abrir(
+    context,
+    onAbrirCaja: onIrA == null ? null : () => onIrA!(Seccion.iArqueo),
+  );
 }
 
 class _Cargando extends StatelessWidget {

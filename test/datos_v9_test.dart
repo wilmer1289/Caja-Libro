@@ -271,7 +271,10 @@ void main() {
             ..remove('exportacion')
             ..remove('registrado_por')
             ..remove('anulado_en')
-            ..remove('reemplazado_por');
+            ..remove('reemplazado_por')
+            ..remove('sin_comprobante')
+            ..remove('servicios')
+            ..remove('cliente_fiado');
       await db.insert('movimientos', viejo);
       await db.insert('negocio', {
         'id': 1,
@@ -297,7 +300,7 @@ void main() {
       expect(productos['tela']!.tipoExistencia, '01');
       expect(productos['tela']!.activo, isTrue);
       expect(productos['tela']!.stockMinimo, 0);
-      expect(productos['tela']!.precioSugerido, isNull);
+      expect(productos['tela']!.precioVenta, isNull);
       expect(productos['tela']!.unidadCompra, isNull);
       expect(productos['tela']!.unidadFactura, 'NIU');
 
@@ -306,6 +309,7 @@ void main() {
       expect(m.comprobante, isNull);
       expect(m.exportacion, isFalse);
       expect(m.sinIgv, isFalse);
+      expect(m.sinComprobante, isFalse);
       expect(m.descripcionFormato, 'Compra de Tela');
       expect(m.anulado, isFalse);
       expect(m.registradoPor, isNull);
@@ -345,6 +349,7 @@ void main() {
           'negocio',
           'kardex',
           'cierres',
+          'boletas_dia',
         ]) {
           expect(
             await columnas(db, tabla),
@@ -535,12 +540,12 @@ void main() {
           id: ponchos.id,
           nombre: 'Ponchos artesanales talla estándar',
           stockMinimo: Cantidad.de(100),
-          precioSugerido: 7000,
+          precioVenta: 7000,
         );
         expect(editado.id, ponchos.id);
         expect(editado.codigo, 'P001');
         expect(editado.creadoEn, ponchos.creadoEn);
-        expect(editado.precioSugerido, 7000);
+        expect(editado.precioVenta, 7000);
 
         // Con movimientos, la unidad ya no cambia; lo demás sí.
         await inicial(editado, 10, 50000);
@@ -559,7 +564,7 @@ void main() {
           activo: false,
         );
         expect(apagado.activo, isFalse);
-        expect(apagado.precioSugerido, isNull);
+        expect(apagado.precioVenta, isNull);
 
         final todos = await repo.leerMercaderias();
         expect(todos.map((m) => m.codigo).toSet(), {
@@ -1013,7 +1018,7 @@ void main() {
         final ponchos = await repo.guardarProducto(
           nombre: 'Ponchos artesanales talla estándar',
           codigo: 'POSA 001',
-          precioSugerido: 7000,
+          precioVenta: 7000,
         );
         await inicial(ponchos, 1200, 6000000);
         for (final op in ejercicioDelExcel) {

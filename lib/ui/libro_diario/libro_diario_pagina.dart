@@ -21,8 +21,6 @@ import '../widgets/esqueleto.dart';
 import 'panel_mercaderias.dart';
 import 'resumen_libro.dart';
 import 'tarjeta_operacion.dart';
-import 'entender_codigos.dart';
-import 'entender_pasos.dart';
 import 'costo_ventas_resumen.dart';
 
 /// El Libro Diario (Formato 5.1): cada movimiento convertido en sus asientos.
@@ -157,10 +155,6 @@ class LibroDiarioVista extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             _AccionesDiario(libro: libro),
-            const SizedBox(height: 12),
-            const EntenderPasos(),
-            const SizedBox(height: 8),
-            EntenderCodigos(libro: libro),
             const SizedBox(height: 16),
             Aparece(child: ResumenLibro(libro: libro)),
             const SizedBox(height: 16),

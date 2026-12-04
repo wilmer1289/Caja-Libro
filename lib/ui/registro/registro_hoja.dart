@@ -11,9 +11,11 @@ import '../../datos/ocr/lector_voucher.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/banco.dart';
 import '../../dominio/boleta.dart';
+import '../../dominio/carrito.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/efectivo.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/fiado.dart';
 import '../../dominio/igv.dart';
 import '../../dominio/importe.dart';
 import '../../dominio/kardex.dart';
@@ -23,8 +25,11 @@ import '../../dominio/movimiento.dart';
 import '../../dominio/pcge.dart';
 import '../../dominio/recibo.dart';
 import '../../dominio/reglas_mercaderia.dart';
+import '../../dominio/servicio.dart';
 import '../../dominio/tablas_sunat.dart';
 import '../../estado/estado_caja.dart';
+import '../fiado/fiado_componentes.dart';
+import 'cobro_componentes.dart';
 import 'nueva_categoria.dart';
 import 'paso_comprobante.dart';
 import 'paso_datos.dart';
@@ -53,9 +58,19 @@ class RegistroHoja extends StatefulWidget {
     this.lineasOriginales = const [],
     this.lineasIniciales = const [],
     this.categoriaInicialId,
+    this.cobro,
+    this.clienteFiadoInicial,
   });
 
   final Tipo tipo;
+
+  /// En un cobro de fiado: de quién es el pago, ya elegido. Lo usa
+  /// «Registrar un pago» desde la cuenta del cliente.
+  final String? clienteFiadoInicial;
+
+  /// Lo que se cobra desde «Atender». Con él, el formulario es «Cobrar»: la
+  /// categoría es Ventas, el total viene calculado y no hay paso Productos.
+  final Cobro? cobro;
 
   /// Lleva a abrir la caja. En efectivo no se registra sin una caja
   /// abierta, y el aviso ofrece ir directo a abrirla.
@@ -89,6 +104,8 @@ class RegistroHoja extends StatefulWidget {
     List<LineaAlmacen> lineasOriginales = const [],
     List<LineaNueva> lineasIniciales = const [],
     String? categoriaInicialId,
+    Cobro? cobro,
+    String? clienteFiadoInicial,
   }) {
     final esEscritorio = MediaQuery.sizeOf(context).width >= 900;
 
@@ -112,6 +129,8 @@ class RegistroHoja extends StatefulWidget {
             lineasOriginales: lineasOriginales,
             lineasIniciales: lineasIniciales,
             categoriaInicialId: categoriaInicialId,
+            cobro: cobro,
+            clienteFiadoInicial: clienteFiadoInicial,
           ),
         ),
       );
@@ -148,6 +167,8 @@ class RegistroHoja extends StatefulWidget {
                   lineasOriginales: lineasOriginales,
                   lineasIniciales: lineasIniciales,
                   categoriaInicialId: categoriaInicialId,
+                  cobro: cobro,
+                  clienteFiadoInicial: clienteFiadoInicial,
                 ),
               ),
             ),
@@ -214,6 +235,55 @@ class _RegistroHojaState extends State<RegistroHoja> {
   bool get _pideProductos => _compraMercaderia || _venta;
   bool get _salio => widget.tipo == Tipo.salio;
 
+  /// «Cobrar», desde «Atender».
+  bool get _enCobro => widget.cobro != null;
+
+  /// En «Cobrar»: boleta, factura o, hasta S/ 5, sin comprobante.
+  ComprobanteCobro _comprobanteCobro = ComprobanteCobro.boleta;
+
+  /// Las líneas de lo que lleva el cliente, sin IGV: se arman una vez.
+  List<LineaNueva>? _lineasCobro;
+
+  /// Los servicios de lo que lleva el cliente, sin IGV: se reparten junto
+  /// con las líneas.
+  List<ServicioVendido> _serviciosCobro = const [];
+
+  int get _sumaServicios => ServicioVendido.total(_serviciosCobro);
+
+  /// El cliente se lo lleva y lo paga después: no entra plata.
+  bool get _fiado => _medio == MedioPago.fiado;
+
+  /// «Cobros de fiado»: un pago a cuenta de lo que alguien debe.
+  bool get _cobroDeFiado => _categoriaId == Categoria.cobrosFiado.id;
+
+  /// En un cobro de fiado, de qué cuenta se descuenta. Null es una deuda de
+  /// antes de la app, que no tiene cuenta aquí.
+  String? _clienteFiado;
+
+  /// El monto que se propuso al elegir quién paga: si nadie lo cambió, al
+  /// elegir a otro se propone el suyo.
+  int? _montoSugerido;
+
+  /// A quién se le anota: el cliente en una venta fiada, la cuenta elegida
+  /// en un cobro de fiado.
+  String? get _clienteFiadoFinal => _fiado
+      ? _limpio(_contraparte)
+      : _cobroDeFiado
+      ? _clienteFiado
+      : null;
+
+  bool get _sinComprobante =>
+      _enCobro &&
+      _comprobanteCobro == ComprobanteCobro.ninguno &&
+      !_ventaExportacion &&
+      (_centavos ?? 0) <= Boleta.topeSinComprobanteCentavos;
+
+  /// En «Cobrar» con factura: se piden la razón social y el RUC.
+  bool get _pideFactura =>
+      _enCobro &&
+      !_ventaExportacion &&
+      _comprobanteCobro == ComprobanteCobro.factura;
+
   /// Lo que sale va sin IGV hasta que se diga que la factura lo trae:
   /// muchas compras chicas vienen con boleta o recibo. Sólo una categoría
   /// propia creada con «El monto trae IGV» lo trae de entrada, porque así
@@ -231,6 +301,8 @@ class _RegistroHojaState extends State<RegistroHoja> {
   }
 
   List<LineaNueva> get _lineasNuevas {
+    final delCobro = _lineasCobro;
+    if (delCobro != null) return delCobro;
     final resultado = <LineaNueva>[];
     for (final borrador in _lineas) {
       final linea = borrador.aLinea(compra: _compraMercaderia);
@@ -241,8 +313,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
 
   int get _sumaLineas => _lineasNuevas.fold(0, (s, l) => s + l.importe);
 
-  int get _montoCalculadoLineas =>
-      ReglasMercaderia.montoParaLineas(_sumaLineas, conIgv: _conIgv);
+  int get _montoCalculadoLineas => ReglasMercaderia.montoParaLineas(
+    _sumaLineas + _sumaServicios,
+    conIgv: _conIgv,
+  );
 
   /// El kardex sin la operación que se corrige. Al registrar algo nuevo es el
   /// del almacén, que ya está armado; al corregir se arma una vez y se
@@ -271,8 +345,6 @@ class _RegistroHojaState extends State<RegistroHoja> {
   late DateTime _fecha;
   late MedioPago _medio;
   String? _categoriaId;
-
-  bool _masDatos = false;
 
   /// La cuenta del plan contable elegida en "¿En qué exactamente?". Sólo la
   /// piden las categorías "Otros": las demás ya saben su cuenta.
@@ -323,7 +395,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
   bool get _afectoIgv => _categoria?.afectoIgv ?? false;
 
   bool get _emiteBoleta =>
-      _categoria != null && Boleta.corresponde(_categoria!);
+      _categoria != null && Boleta.corresponde(_categoria!) && !_sinComprobante;
 
   /// Desde S/ 700, la boleta lleva nombre y documento del cliente.
   bool get _exigeCliente => _emiteBoleta && Boleta.exigeCliente(_centavos ?? 0);
@@ -333,7 +405,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
 
   List<_Paso> get _pasos => [
     _Paso.datos,
-    if (_pideProductos) _Paso.productos,
+    if (_pideProductos && !_enCobro) _Paso.productos,
     if (_enBanco) _Paso.voucher,
     if (_enEfectivo) _Paso.pago,
     if (_conRecibo) _Paso.comprobante,
@@ -353,16 +425,35 @@ class _RegistroHojaState extends State<RegistroHoja> {
     final original = widget.original;
     _fecha = original?.fecha ?? DateTime.now();
     _medio = original?.medio ?? estado.ultimoMedio;
-    _categoriaId =
-        original?.categoriaId ??
-        widget.categoriaInicialId ??
-        (widget.tipo == Tipo.entro
-            ? estado.ultimaCategoriaIngreso
-            : estado.ultimaCategoriaEgreso);
+    // El cajero paga los gastos sólo en efectivo.
+    if (!estado.permisos.usaMedio(widget.tipo, _medio)) {
+      _medio = MedioPago.efectivo;
+    }
+    final recordadaAntes = widget.tipo == Tipo.entro
+        ? estado.ultimaCategoriaIngreso
+        : estado.ultimaCategoriaEgreso;
+    // Una categoría que este usuario no usa no se propone sola.
+    final recordada =
+        recordadaAntes != null &&
+            estado.permisos.usaCategoria(Categoria.porId(recordadaAntes))
+        ? recordadaAntes
+        : null;
+    _categoriaId = widget.cobro != null
+        ? Categoria.ventas.id
+        : original?.categoriaId ??
+              widget.categoriaInicialId ??
+              // Una categoría que ya no se ofrece (las ventas van por
+              // «Atender») no se propone sola.
+              (recordada != null && !Categoria.porId(recordada).oculta
+                  ? recordada
+                  : null);
     _monto.text = original == null ? '' : _dinero(original.centavos);
     _concepto.text = original?.concepto ?? '';
-    _contraparte.text = original?.contraparte ?? '';
+    _contraparte.text = original?.contraparte ?? original?.clienteFiado ?? '';
     _documento.text = original?.documentoContraparte ?? '';
+    if (original != null && original.categoriaId == Categoria.cobrosFiado.id) {
+      _clienteFiado = original.clienteFiado;
+    }
     _transaccion.text = original?.numeroTransaccion ?? '';
     _conRecibo = original == null
         ? estado.reciboPorDefecto
@@ -392,6 +483,37 @@ class _RegistroHojaState extends State<RegistroHoja> {
       text: original?.tesorero ?? estado.negocio.tesorero,
     )..addListener(() => setState(() {}));
 
+    final cobro = widget.cobro;
+    if (cobro != null) {
+      _monto.text = _dinero(cobro.total);
+      _ventaEsServicio = cobro.esServicio;
+      final sinIgv = cobro.sinIgv;
+      _lineasCobro = sinIgv.lineas;
+      _serviciosCobro = sinIgv.servicios;
+      if (cobro.esServicio && _concepto.text.trim().isEmpty) {
+        _concepto.text = ReglasMercaderia.descripcionDe([
+          for (final s in cobro.servicios) s.descripcion.trim(),
+        ], conServicios: true);
+      }
+      // Al corregir una venta, el comprobante y la exportación siguen como
+      // estaban: el total vuelve a quedar sin IGV si era al exterior.
+      if (original != null) {
+        _comprobanteCobro = original.sinComprobante
+            ? ComprobanteCobro.ninguno
+            : original.comprobante?.tipo == TablasSunat.factura
+            ? ComprobanteCobro.factura
+            : ComprobanteCobro.boleta;
+        if (_ventaExportacion && !cobro.esServicio) {
+          _monto.text = _dinero(Igv.desagregar(cobro.total).base);
+        }
+      }
+    }
+
+    final deudor = widget.clienteFiadoInicial;
+    if (deudor != null && original == null) {
+      _elegirDeudor(estado.cuentaFiadoDe(deudor) ?? deudor);
+    }
+
     for (final linea in widget.lineasOriginales) {
       final producto = estado.producto(linea.mercaderiaId);
       _lineas.add(_borradorDesdeLinea(linea, producto));
@@ -400,10 +522,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
       for (final linea in widget.lineasIniciales) {
         final producto = estado.producto(linea.mercaderiaId);
         final cantidad = linea.cantidad;
-        final descuento = linea.descuento;
+        final descuento = _compraMercaderia ? 0 : linea.descuento;
         final importe = linea.importe;
         final valor = _compraMercaderia
-            ? _dinero(importe + descuento)
+            ? _dinero(importe)
             : cantidad <= 0
             ? ''
             : _dinero(
@@ -419,6 +541,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
             cantidad: Cantidad.texto(cantidad),
             valor: valor,
             descuento: _dinero(descuento),
+            precioVenta: _precioDe(producto),
             enUnidadDeCompra:
                 linea.enUnidadDeCompra && producto?.tieneUnidadDeCompra == true,
             importeOriginal: _compraMercaderia ? null : importe,
@@ -456,6 +579,63 @@ class _RegistroHojaState extends State<RegistroHoja> {
   String _dinero(int centavos) =>
       '${centavos ~/ 100}.${(centavos % 100).toString().padLeft(2, '0')}';
 
+  /// Elige de quién es un cobro de fiado: una cuenta, un nombre suelto o
+  /// null (una deuda de antes). Con una cuenta propone su nombre y lo que
+  /// debe, si nadie escribió otro monto.
+  void _elegirDeudor(Object? deudor) {
+    final cuenta = deudor is CuentaFiado ? deudor : null;
+    final nombre = cuenta?.nombre ?? (deudor is String ? deudor : null);
+    _clienteFiado = nombre;
+    if (nombre == null) return;
+    _contraparte.text = nombre;
+    if (_documento.text.trim().isEmpty && cuenta?.documento != null) {
+      _documento.text = cuenta!.documento!;
+    }
+    final debe = cuenta == null ? null : _topeCobroDe(cuenta);
+    final libre =
+        _monto.text.trim().isEmpty ||
+        (_montoSugerido != null && _centavos == _montoSugerido);
+    if (debe != null && debe > 0 && libre) {
+      _monto.text = _dinero(debe);
+      _montoSugerido = debe;
+    }
+  }
+
+  /// Cuánto se le puede cobrar a una cuenta. Al corregir un pago suyo, lo
+  /// que ese pago cubría vuelve a deberse.
+  int _topeCobroDe(CuentaFiado cuenta) {
+    final original = widget.original;
+    final suyo =
+        original != null &&
+        CuentasFiado.esPagoDeFiado(original) &&
+        CuentaFiado.claveDe(original.clienteFiado!) == cuenta.clave;
+    if (!suyo) return cuenta.debe;
+    final resto = cuenta.fiado - (cuenta.pagado - original.centavos);
+    return resto < 0 ? 0 : resto;
+  }
+
+  /// Lo que no deja seguir en un cobro de fiado: cobrar más de lo que debe.
+  String? get _errorCobroFiado {
+    final nombre = _clienteFiado;
+    final centavos = _centavos;
+    if (!_cobroDeFiado || nombre == null || centavos == null) return null;
+    final cuenta = context.read<EstadoCaja>().cuentaFiadoDe(nombre);
+    final tope = cuenta == null ? 0 : _topeCobroDe(cuenta);
+    if (centavos <= tope) return null;
+    if (cuenta == null) return 'No hay nada fiado a nombre de $nombre';
+    return tope == 0
+        ? '${cuenta.nombre} ya está al día: no te debe nada'
+        : '${cuenta.nombre} te debe ${Formato.soles(tope / 100)}: no se '
+              'cobra más que eso';
+  }
+
+  /// El precio de venta con que arranca la línea de una compra: el que ya
+  /// tiene el producto.
+  String _precioDe(Mercaderia? producto) =>
+      _compraMercaderia && producto?.precioVenta != null
+      ? _dinero(producto!.precioVenta!)
+      : '';
+
   LineaProductoBorrador _borradorDesdeLinea(
     LineaAlmacen linea,
     Mercaderia? producto,
@@ -473,9 +653,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
       }
     }
     final importe = linea.importe ?? 0;
-    final descuento = linea.descuento;
+    // Una compra ya no lleva descuento: su línea es lo que se pagó.
+    final descuento = _compraMercaderia ? 0 : linea.descuento;
     final valor = _compraMercaderia
-        ? _dinero(importe + descuento)
+        ? _dinero(importe)
         : cantidad <= 0
         ? ''
         : _dinero(
@@ -490,6 +671,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
       cantidad: Cantidad.texto(cantidad),
       valor: valor,
       descuento: _dinero(descuento),
+      precioVenta: _precioDe(producto),
       enUnidadDeCompra: enUnidadDeCompra,
       importeOriginal: _compraMercaderia ? null : importe,
       conservarImporte: !_compraMercaderia,
@@ -545,7 +727,14 @@ class _RegistroHojaState extends State<RegistroHoja> {
   bool get _intentoCliente => _enBanco ? _intentoVoucher : _intentoGuardar;
 
   String? get _errorNombre {
-    if (!_intentoCliente || !_exigeCliente) return null;
+    if (!_intentoCliente) return null;
+    if (_fiado && _enCobro && _contraparte.text.trim().isEmpty) {
+      return 'Para fiar escribe a quién: es la cuenta de lo que te debe';
+    }
+    if (_pideFactura && _contraparte.text.trim().isEmpty) {
+      return 'Para la factura escribe la razón social del cliente';
+    }
+    if (!_exigeCliente) return null;
     if (_contraparte.text.trim().isEmpty) {
       return 'Desde S/ 700 el comprobante lleva el nombre del cliente';
     }
@@ -555,6 +744,9 @@ class _RegistroHojaState extends State<RegistroHoja> {
   String? get _errorDocumento {
     if (!_intentoCliente) return null;
     final doc = _documento.text.trim();
+    if (_pideFactura && !RegExp(r'^\d{11}$').hasMatch(doc)) {
+      return 'Para la factura escribe el RUC del cliente: 11 dígitos';
+    }
     if (doc.isEmpty) {
       return _exigeCliente
           ? 'Desde S/ 700 el comprobante lleva el DNI o RUC del cliente'
@@ -566,6 +758,12 @@ class _RegistroHojaState extends State<RegistroHoja> {
         !RegExp(r'^\d{8}$').hasMatch(doc) &&
         !RegExp(r'^\d{11}$').hasMatch(doc)) {
       return 'El DNI tiene 8 dígitos y el RUC 11';
+    }
+    if (_enCobro &&
+        !_ventaExportacion &&
+        _comprobanteCobro == ComprobanteCobro.boleta &&
+        RegExp(r'^\d{11}$').hasMatch(doc)) {
+      return 'Con RUC corresponde factura: elige «Factura» arriba';
     }
     return null;
   }
@@ -699,7 +897,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
       _tipoComprobanteProveedor = TablasSunat.factura;
       // La cuenta elegida es de "Otros": con otra categoría ya no aplica.
       if (!c.pideCuenta) _cuentaElegida = null;
-      if (_exigeCliente) _masDatos = true;
+      if (c.id != Categoria.cobrosFiado.id) {
+        _clienteFiado = null;
+        _montoSugerido = null;
+      }
     });
   }
 
@@ -713,13 +914,13 @@ class _RegistroHojaState extends State<RegistroHoja> {
     setState(() {
       _intentoGuardar = true;
       _errorGuardar = null;
-      if (_exigeCliente) _masDatos = true;
     });
     return _centavos != null &&
         _categoriaId != null &&
         _errorCuenta == null &&
         _errorNombre == null &&
         _errorDocumento == null &&
+        _errorCobroFiado == null &&
         !_bloqueaBancarizacion &&
         !_bloqueaCajaCerrada;
   }
@@ -763,12 +964,28 @@ class _RegistroHojaState extends State<RegistroHoja> {
     if (_venta && _ventaEsServicio) {
       return true;
     }
-    if (_lineas.isEmpty) {
+    // En «Cobrar» las líneas vienen armadas de «Atender»: no hay borradores.
+    if (_lineas.isEmpty && !_enCobro) {
       _errorProductos = 'Agrega al menos un producto para continuar.';
       return false;
     }
+    if (_compraMercaderia) {
+      for (final borrador in _lineas) {
+        if (!borrador.precioVentaInvalido) continue;
+        final nombre =
+            context
+                .read<EstadoCaja>()
+                .producto(borrador.mercaderiaId ?? '')
+                ?.nombre ??
+            'un producto';
+        _errorProductos =
+            'Revisa el precio de venta de $nombre: escribe un precio mayor '
+            'que cero, o déjalo vacío.';
+        return false;
+      }
+    }
     final nuevas = _lineasNuevas;
-    if (nuevas.length != _lineas.length) {
+    if (!_enCobro && nuevas.length != _lineas.length) {
       _errorProductos = 'Completa el producto, la cantidad, el importe o el precio de cada línea.';
       return false;
     }
@@ -780,7 +997,8 @@ class _RegistroHojaState extends State<RegistroHoja> {
         baseCentavos: _sumaLineas,
         productos: {for (final p in estado.productosActivos) p.id: p},
       );
-      if (_centavos == null || _sumaLineas != _baseParaLineas) {
+      if (_centavos == null ||
+          _sumaLineas + _sumaServicios != _baseParaLineas) {
         _errorProductos =
             'Las líneas suman ${Formato.soles(_montoCalculadoLineas / 100)}. '
             'Ajusta el monto con el botón "Usar ${Formato.soles(_montoCalculadoLineas / 100)} como monto".';
@@ -792,6 +1010,13 @@ class _RegistroHojaState extends State<RegistroHoja> {
           final producto = estado.producto(linea.mercaderiaId);
           if (producto == null) {
             _errorProductos = 'Uno de los productos ya no está disponible.';
+            return false;
+          }
+          // Sin precio no se vende, por ningún camino.
+          if (!producto.tienePrecio) {
+            _errorProductos =
+                '${producto.nombre} no tiene precio de venta: ponle uno en '
+                'Inventario para poder venderlo.';
             return false;
           }
           final disponible = estado.stockDisponible(
@@ -860,17 +1085,56 @@ class _RegistroHojaState extends State<RegistroHoja> {
       linea.enUnidadDeCompra =
           _compraMercaderia && (producto?.tieneUnidadDeCompra ?? false);
       linea.conservarImporte = false;
-      if (_venta && producto?.precioSugerido != null) {
-        linea.valor.text = _dinero(producto!.precioSugerido!);
+      // La línea de una venta va sin IGV; el precio del producto lo trae.
+      if (_venta && producto?.precioVenta != null) {
+        linea.valor.text = _dinero(Igv.desagregar(producto!.precioVenta!).base);
       } else if (_compraMercaderia && _lineas.length == 1) {
         linea.autoImporte = true;
         if (_centavos != null) {
           linea.valor.text = _dinero(_baseParaLineas);
         }
       }
+      if (_compraMercaderia) linea.precioVenta.text = _precioDe(producto);
       _errorProductos = null;
     });
   }
+
+  /// Después de guardar una compra, el precio de venta que se cambió en una
+  /// línea queda como el nuevo precio del producto. Devuelve un aviso si
+  /// alguno no se pudo guardar: la compra ya quedó.
+  Future<String?> _guardarPrecios(EstadoCaja estado) async {
+    if (!_compraMercaderia) return null;
+    final fallidos = <String>[];
+    for (final borrador in _lineas) {
+      final id = borrador.mercaderiaId;
+      if (id == null || borrador.precioVentaInvalido) continue;
+      final producto = estado.producto(id);
+      final precio = borrador.precioVentaCentavos;
+      if (producto == null || producto.precioVenta == precio) continue;
+      try {
+        await estado.cambiarPrecio(id, precio);
+      } catch (_) {
+        fallidos.add(producto.nombre);
+      }
+    }
+    return fallidos.isEmpty
+        ? null
+        : 'La compra quedó guardada, pero no el precio de '
+              '${fallidos.join(', ')}.';
+  }
+
+  /// En «Cobrar», la exportación no lleva IGV: el total baja a lo que
+  /// suman las líneas sin él.
+  void _cambiarExportacion(bool valor) => setState(() {
+    _ventaExportacion = valor;
+    final cobro = widget.cobro;
+    if (cobro != null && !cobro.esServicio) {
+      _monto.text = _dinero(
+        valor ? Igv.desagregar(cobro.total).base : cobro.total,
+      );
+    }
+    _errorProductos = null;
+  });
 
   void _usarMontoCalculado() {
     if (_montoCalculadoLineas <= 0) return;
@@ -1041,14 +1305,20 @@ class _RegistroHojaState extends State<RegistroHoja> {
       mercaderiaId: _lineasNuevas.length == 1
           ? _lineasNuevas.single.mercaderiaId
           : null,
-      mercaderiaNombre: _lineasNuevas.isNotEmpty
-          ? ReglasMercaderia.descripcionDe(nombres)
+      mercaderiaNombre: nombres.isNotEmpty || _serviciosCobro.isNotEmpty
+          ? ReglasMercaderia.descripcionDe([
+              ...nombres,
+              for (final s in _serviciosCobro) s.descripcion,
+            ], conServicios: _serviciosCobro.isNotEmpty)
           : null,
       costoCentavos: costoVenta,
       docTipo: doc?.tipo,
       docSerie: doc?.serie,
       docNumero: doc?.numero,
       exportacion: _venta && _ventaExportacion,
+      sinComprobante: _sinComprobante,
+      servicios: _serviciosCobro,
+      clienteFiado: _clienteFiadoFinal,
       sync: EstadoSync.local,
     );
   }
@@ -1084,7 +1354,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
     }
     if (!_productosValidos()) {
       final paso = _pasos.indexOf(_Paso.productos);
-      if (paso >= 0 && _indicePaso != paso) {
+      if (paso < 0) {
+        // «Cobrar» no tiene el paso de productos: el aviso va en el pie.
+        setState(() => _errorGuardar = _errorProductos);
+      } else if (_indicePaso != paso) {
         setState(() => _indicePaso = paso);
       }
       return;
@@ -1136,7 +1409,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
               situacion: _situacionFinal,
               rutaFoto: rutaVoucher,
               conIgv: _afectoIgv,
-              conRecibo: _conRecibo,
+              conRecibo: _conRecibo && !_fiado,
               tesorero: _tesorero.text,
               detalleEfectivo: _detalleFinal(),
               mercaderiaId: null,
@@ -1145,6 +1418,9 @@ class _RegistroHojaState extends State<RegistroHoja> {
               comprobante: _comprobanteProveedor,
               exportacion: _venta && _ventaExportacion,
               sinIgv: _salio && !_traeIgv,
+              sinComprobante: _sinComprobante,
+              servicios: _serviciosCobro,
+              clienteFiado: _clienteFiadoFinal,
             )
           : await estado.corregir(
               widget.original!,
@@ -1164,7 +1440,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
               situacion: _situacionFinal,
               rutaFoto: rutaVoucher,
               conIgv: _afectoIgv,
-              conRecibo: _conRecibo,
+              conRecibo: _conRecibo && !_fiado,
               tesorero: _tesorero.text,
               detalleEfectivo: _detalleFinal(),
               mercaderiaId: null,
@@ -1173,10 +1449,14 @@ class _RegistroHojaState extends State<RegistroHoja> {
               comprobante: _comprobanteProveedor,
               exportacion: _venta && _ventaExportacion,
               sinIgv: _salio && !_traeIgv,
+              sinComprobante: _sinComprobante,
+              servicios: _serviciosCobro,
+              clienteFiado: _clienteFiadoFinal,
             );
       if (_conRecibo && _tesoreroFijo) {
         await estado.usarTesorero(_tesorero.text);
       }
+      final avisoPrecios = await _guardarPrecios(estado);
 
       // Recién ahora, con los números asignados, se imprime si se pulsó
       // explícitamente el ícono de impresora.
@@ -1197,10 +1477,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
             final boleta = Boleta(
               negocio: negocio,
               movimiento: nuevo,
-              items: ItemComprobante.de(
-                estado.lineasDe(nuevo.id),
-                estado.producto,
-              ),
+              items: estado.itemsDeBoleta(nuevo),
             );
             await Impresion.imprimir(
               await ExportadorPdf.boleta(boleta),
@@ -1216,13 +1493,20 @@ class _RegistroHojaState extends State<RegistroHoja> {
       navegador.pop(nuevo);
       if (widget.original != null) {
         mensajero.showSnackBar(
-          const SnackBar(
-            content: Text('Movimiento anulado y vuelto a registrar.'),
+          SnackBar(
+            content: Text(
+              _enCobro
+                  ? 'Venta anulada y vuelta a registrar.'
+                  : 'Movimiento anulado y vuelto a registrar.',
+            ),
           ),
         );
       }
       if (avisoImpresion != null) {
         mensajero.showSnackBar(SnackBar(content: Text(avisoImpresion)));
+      }
+      if (avisoPrecios != null) {
+        mensajero.showSnackBar(SnackBar(content: Text(avisoPrecios)));
       }
     } on ArgumentError catch (e) {
       if (mounted) setState(() => _errorGuardar = '${e.message}');
@@ -1259,18 +1543,63 @@ class _RegistroHojaState extends State<RegistroHoja> {
       concepto: _concepto,
       contraparte: _contraparte,
       documento: _documento,
-      transaccion: _transaccion,
       exigeCliente: _exigeCliente,
       errorNombre: _errorNombre,
       errorDocumento: _errorDocumento,
-      masDatos: _masDatos,
       conRecibo: _conRecibo,
       enEfectivo: _enEfectivo,
-      emiteBoleta: _emiteBoleta,
+      // En «Cobrar» el comprobante se elige a la vista: la nota de que se
+      // asigna solo ya no hace falta.
+      emiteBoleta: _emiteBoleta && !_enCobro,
+      pideFactura: _pideFactura,
+      // Al fiar, el nombre hace falta aunque no lleve comprobante.
+      mostrarCliente: !_sinComprobante || _fiado,
+      conFiado: _enCobro,
+      soloEfectivo: !estado.permisos.usaMedio(widget.tipo, MedioPago.yape),
+      fiado: _fiado && _enCobro,
+      cuentasFiado: _enCobro ? estado.cuentasFiado : const [],
+      mostrarComprobantes: !_fiado,
+      hintDocumento: !_enCobro
+          ? null
+          : _pideFactura
+          ? 'Va impreso en la factura'
+          : _sinComprobante
+          ? 'Queda en su cuenta de fiado'
+          : 'Va impreso en la boleta',
+      debajoDeCategoria: _cobroDeFiado && !_enCobro
+          ? SelectorDeudor(
+              cuentas: estado.cuentasFiado,
+              elegido: _clienteFiado,
+              error: _intentoGuardar ? _errorCobroFiado : null,
+              onElegir: (cuenta) => setState(() => _elegirDeudor(cuenta)),
+            )
+          : null,
+      encabezado: widget.cobro == null
+          ? null
+          : TotalCobro(
+              cobro: widget.cobro!,
+              centavos: centavos ?? 0,
+              exportacion: _ventaExportacion,
+              bloqueaBancarizacion: _bloqueaBancarizacion,
+            ),
+      opciones: widget.cobro == null
+          ? null
+          : OpcionesCobro(
+              comprobante: _comprobanteCobro,
+              onComprobante: (valor) => setState(() {
+                _comprobanteCobro = valor;
+              }),
+              centavos: centavos ?? 0,
+              totalConIgv: widget.cobro!.total,
+              puedeExportar:
+                  estado.negocio.vendeAlExterior || _ventaExportacion,
+              exportacion: _ventaExportacion,
+              onExportacion: _cambiarExportacion,
+              esServicio: widget.cobro!.esServicio,
+            ),
       bloqueaBancarizacion: _bloqueaBancarizacion,
       bloqueaCajaCerrada: _bloqueaCajaCerrada,
       onMontoChanged: (_) => setState(() {
-        if (_exigeCliente) _masDatos = true;
         _seguirMonto();
         _errorProductos = null;
       }),
@@ -1278,11 +1607,17 @@ class _RegistroHojaState extends State<RegistroHoja> {
       onContraparteChanged: (_) => setState(() {}),
       onDocumentoChanged: (_) => setState(() {}),
       onElegirCategoria: _elegirCategoria,
-      onAgregarCategoria: widget.tipo == Tipo.salio ? _agregarCategoria : null,
+      onAgregarCategoria:
+          widget.tipo == Tipo.salio && estado.permisos.creaCategorias
+          ? _agregarCategoria
+          : null,
       onElegirCuenta: (cuenta) => setState(() => _cuentaElegida = cuenta),
-      onElegirMedio: (medio) => setState(() => _medio = medio),
-      onElegirFecha: _elegirFecha,
-      onCambiarMasDatos: (abierto) => setState(() => _masDatos = abierto),
+      onElegirMedio: (medio) => setState(() {
+        _medio = medio;
+        // Lo fiado no lleva recibo: no entró plata.
+        if (medio == MedioPago.fiado) _conRecibo = false;
+      }),
+      onElegirFecha: estado.permisos.cambiaFecha ? _elegirFecha : null,
       onCambiarRecibo: (valor) => setState(() {
         _conRecibo = valor;
         _indicePaso = 0;
@@ -1394,6 +1729,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
       errorNombre: _errorNombre,
       errorDocumento: _errorDocumento,
       exigeCliente: _exigeCliente,
+      pideFactura: _pideFactura,
       duplicado: _enBanco
           ? estado.conNumeroDeOperacion(_transaccion.text)
           : null,
@@ -1419,10 +1755,13 @@ class _RegistroHojaState extends State<RegistroHoja> {
       movimiento: _provisional(),
       negocio: context.watch<EstadoCaja>().negocio,
       conBoleta: _emiteBoleta,
-      itemsBoleta: ItemComprobante.deNuevas(
-        _lineasNuevas,
-        context.read<EstadoCaja>().producto,
-      ),
+      itemsBoleta: [
+        ...ItemComprobante.deNuevas(
+          _lineasNuevas,
+          context.read<EstadoCaja>().producto,
+        ),
+        ...ItemComprobante.deServicios(_serviciosCobro),
+      ],
       tesorero: _tesorero,
       tesoreroFijo: _tesoreroFijo,
       onTesoreroFijo: (valor) => setState(() => _tesoreroFijo = valor),
@@ -1441,6 +1780,9 @@ class _RegistroHojaState extends State<RegistroHoja> {
       color: color,
       enDialogo: widget.enDialogo,
       onCerrar: () => Navigator.of(context).pop(),
+      titulo: widget.cobro == null ? null : 'Cobrar',
+      bajada: widget.cobro?.resumen,
+      icono: widget.cobro == null ? null : Icons.point_of_sale_rounded,
     );
 
     if (widget.enDialogo) {
@@ -1538,6 +1880,11 @@ class _RegistroHojaState extends State<RegistroHoja> {
       onGuardar: () => _guardar(),
       onGuardarEImprimir: (que) => _guardar(imprimir: que),
       onAbrirCaja: widget.onAbrirCaja == null ? null : _irAAbrirCaja,
+      etiquetaGuardar: !_enCobro
+          ? 'Guardar'
+          : _fiado
+          ? 'Anotar fiado'
+          : 'Cobrar',
     );
   }
 }

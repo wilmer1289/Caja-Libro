@@ -5,7 +5,9 @@ import '../../core/formato.dart';
 import '../../core/tema.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/fiado.dart';
 import '../../dominio/igv.dart';
+import '../fiado/fiado_componentes.dart';
 import 'campo_cuenta.dart';
 import 'registro_componentes.dart';
 
@@ -33,11 +35,9 @@ class PasoDatos extends StatelessWidget {
     required this.concepto,
     required this.contraparte,
     required this.documento,
-    required this.transaccion,
     required this.exigeCliente,
     required this.errorNombre,
     required this.errorDocumento,
-    required this.masDatos,
     required this.conRecibo,
     required this.enEfectivo,
     required this.emiteBoleta,
@@ -52,11 +52,56 @@ class PasoDatos extends StatelessWidget {
     required this.onElegirCuenta,
     required this.onElegirMedio,
     required this.onElegirFecha,
-    required this.onCambiarMasDatos,
     required this.onCambiarRecibo,
+    this.encabezado,
+    this.opciones,
+    this.pideFactura = false,
+    this.mostrarCliente = true,
+    this.conFiado = false,
+    this.soloEfectivo = false,
+    this.fiado = false,
+    this.cuentasFiado = const [],
+    this.mostrarComprobantes = true,
+    this.hintDocumento,
+    this.debajoDeCategoria,
   });
 
   final Tipo tipo;
+
+  /// En «Cobrar» se ofrece «Fiado» entre los medios.
+  final bool conFiado;
+
+  /// El cajero paga los gastos sólo en efectivo, con la plata de su caja.
+  final bool soloEfectivo;
+
+  /// Se está fiando: el nombre es obligatorio y se sugieren las cuentas.
+  final bool fiado;
+
+  /// Las cuentas de fiado, para sugerir el nombre al fiar.
+  final List<CuentaFiado> cuentasFiado;
+
+  /// El recibo: no va en lo fiado, que no movió plata.
+  final bool mostrarComprobantes;
+
+  /// Dónde va impreso el DNI o RUC, si no es en el recibo: en «Cobrar» va
+  /// en la boleta o la factura.
+  final String? hintDocumento;
+
+  /// Debajo de la categoría: en «Cobros de fiado», quién paga.
+  final Widget? debajoDeCategoria;
+
+  /// En «Cobrar», el total ya calculado en lugar de «¿Cuánto fue?».
+  final Widget? encabezado;
+
+  /// En «Cobrar», el comprobante en lugar de «¿En qué?»: la categoría es
+  /// siempre Ventas.
+  final Widget? opciones;
+
+  /// La factura pide la razón social y el RUC del cliente.
+  final bool pideFactura;
+
+  /// Sin comprobante no hace falta saber quién compró.
+  final bool mostrarCliente;
   final bool enDialogo;
   final TextEditingController monto;
   final int? centavos;
@@ -77,11 +122,9 @@ class PasoDatos extends StatelessWidget {
   final TextEditingController concepto;
   final TextEditingController contraparte;
   final TextEditingController documento;
-  final TextEditingController transaccion;
   final bool exigeCliente;
   final String? errorNombre;
   final String? errorDocumento;
-  final bool masDatos;
   final bool conRecibo;
   final bool enEfectivo;
   final bool emiteBoleta;
@@ -95,8 +138,9 @@ class PasoDatos extends StatelessWidget {
   final VoidCallback? onAgregarCategoria;
   final ValueChanged<String?> onElegirCuenta;
   final ValueChanged<MedioPago> onElegirMedio;
-  final VoidCallback onElegirFecha;
-  final ValueChanged<bool> onCambiarMasDatos;
+
+  /// Null: la fecha no se cambia (sólo el administrador registra con otra).
+  final VoidCallback? onElegirFecha;
   final ValueChanged<bool> onCambiarRecibo;
 
   @override
@@ -224,8 +268,21 @@ class PasoDatos extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const EtiquetaRegistro('¿Cómo se pagó?'),
-        MediosRegistro(elegido: medio, onElegir: onElegirMedio),
+        EtiquetaRegistro(conFiado ? '¿Cómo paga?' : '¿Cómo se pagó?'),
+        MediosRegistro(
+          elegido: medio,
+          onElegir: onElegirMedio,
+          conFiado: conFiado,
+          soloEfectivo: soloEfectivo,
+        ),
+        if (soloEfectivo) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Los gastos se pagan con la plata de tu caja.',
+            style: TextStyle(fontSize: 12.5, color: Tokens.texto2),
+          ),
+        ],
+        if (fiado) ...[const SizedBox(height: 10), const AvisoFiado()],
         if (bloqueaCajaCerrada) ...[
           const SizedBox(height: 10),
           const AvisoRegistro(
@@ -255,6 +312,13 @@ class PasoDatos extends StatelessWidget {
             ),
           ),
         ),
+        if (onElegirFecha == null) ...[
+          const SizedBox(height: 6),
+          const Text(
+            'Sólo el administrador registra con otra fecha.',
+            style: TextStyle(fontSize: 12, color: Tokens.texto2),
+          ),
+        ],
       ],
     );
 
@@ -266,8 +330,13 @@ class PasoDatos extends StatelessWidget {
         TextField(
           controller: concepto,
           textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            hintText: 'Ej. Venta del día, pago de luz…',
+          decoration: InputDecoration(
+            // Las ventas van por «Atender»: Entró ya no las anota.
+            hintText: opciones != null
+                ? 'Ej. Pedido por WhatsApp'
+                : tipo == Tipo.entro
+                ? 'Ej. Pago del fiado de Rosa'
+                : 'Ej. Pago de luz de octubre',
           ),
         ),
       ],
@@ -278,7 +347,11 @@ class PasoDatos extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         EtiquetaRegistro(
-          exigeCliente
+          pideFactura
+              ? 'Razón social del cliente (obligatorio)'
+              : fiado
+              ? 'A quién se le fía (obligatorio)'
+              : exigeCliente
               ? 'Cliente (obligatorio desde S/ 700)'
               : entro
               ? 'Cliente (opcional)'
@@ -288,20 +361,39 @@ class PasoDatos extends StatelessWidget {
           controller: contraparte,
           textCapitalization: TextCapitalization.words,
           decoration: InputDecoration(
-            hintText: 'Nombre',
+            hintText: fiado ? 'Nombre del cliente' : 'Nombre',
             errorText: errorNombre,
           ),
           onChanged: onContraparteChanged,
         ),
+        if (fiado)
+          SugerenciasFiado(
+            texto: contraparte.text,
+            cuentas: cuentasFiado,
+            onElegir: (cuenta) {
+              contraparte.text = cuenta.nombre;
+              if (documento.text.trim().isEmpty && cuenta.documento != null) {
+                documento.text = cuenta.documento!;
+                onDocumentoChanged(documento.text);
+              }
+              onContraparteChanged(cuenta.nombre);
+            },
+          ),
       ],
     );
 
-    final masDatosWidget = MasDatosRegistro(
-      abierto: masDatos,
-      onCambiar: onCambiarMasDatos,
+    // A la vista, sin plegar: el DNI o RUC va junto al nombre, que es donde
+    // se busca. Por banco no aparece: va con el voucher, en el paso siguiente.
+    final documentoWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         EtiquetaRegistro(
-          exigeCliente ? 'DNI o RUC (obligatorio)' : 'DNI o RUC',
+          pideFactura
+              ? 'RUC del cliente (obligatorio)'
+              : exigeCliente
+              ? 'DNI o RUC (obligatorio)'
+              : 'DNI o RUC (opcional)',
         ),
         TextField(
           controller: documento,
@@ -311,21 +403,16 @@ class PasoDatos extends StatelessWidget {
             LengthLimitingTextInputFormatter(11),
           ],
           decoration: InputDecoration(
-            hintText: 'Va impreso en el recibo y la boleta',
+            // Sin venta no hay boleta: el documento va sólo en el recibo.
+            hintText:
+                hintDocumento ??
+                (emiteBoleta
+                    ? 'Va impreso en el recibo y la boleta'
+                    : 'Va impreso en el recibo'),
             errorText: errorDocumento,
           ),
           onChanged: onDocumentoChanged,
         ),
-        if (medio.cuenta == Cuenta.banco) ...[
-          const SizedBox(height: 14),
-          const EtiquetaRegistro('N° de transacción bancaria'),
-          TextField(
-            controller: transaccion,
-            decoration: const InputDecoration(
-              hintText: 'El código del voucher o la operación',
-            ),
-          ),
-        ],
       ],
     );
 
@@ -366,30 +453,50 @@ class PasoDatos extends StatelessWidget {
       conRecibo: conRecibo,
       onRecibo: onCambiarRecibo,
       enEfectivo: enEfectivo,
-      emiteBoleta: emiteBoleta,
+      // En «Cobrar» el comprobante se elige con las fichas: la nota de que
+      // se asigna solo ya no aplica.
+      emiteBoleta: emiteBoleta && opciones == null,
       exigeCliente: exigeCliente,
+      titulo: opciones == null ? 'Comprobantes' : 'Uso interno',
     );
 
+    final primero = encabezado ?? montoWidget;
+    final segundo = debajoDeCategoria == null
+        ? opciones ?? categoriasWidget
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              opciones ?? categoriasWidget,
+              const SizedBox(height: 16),
+              debajoDeCategoria!,
+            ],
+          );
+    final cliente = <Widget>[
+      if (enBanco)
+        alVoucherWidget
+      else if (mostrarCliente) ...[
+        contraparteWidget,
+        const SizedBox(height: 14),
+        documentoWidget,
+      ],
+    ];
+
     List<Widget> columnaCompleta() => [
-      montoWidget,
+      primero,
       const SizedBox(height: 18),
-      categoriasWidget,
+      segundo,
       const SizedBox(height: 18),
       mediosWidget,
       const SizedBox(height: 18),
       cuandoWidget,
       const SizedBox(height: 18),
       detalleWidget,
-      const SizedBox(height: 14),
-      if (enBanco)
-        alVoucherWidget
-      else ...[
-        contraparteWidget,
-        const SizedBox(height: 6),
-        masDatosWidget,
+      if (cliente.isNotEmpty) ...[const SizedBox(height: 14), ...cliente],
+      if (mostrarComprobantes) ...[
+        const SizedBox(height: 14),
+        comprobantesWidget,
       ],
-      const SizedBox(height: 14),
-      comprobantesWidget,
     ];
 
     if (!enDialogo) {
@@ -417,9 +524,9 @@ class PasoDatos extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  montoWidget,
+                  primero,
                   const SizedBox(height: 22),
-                  categoriasWidget,
+                  segundo,
                   const SizedBox(height: 22),
                   mediosWidget,
                 ],
@@ -439,16 +546,14 @@ class PasoDatos extends StatelessWidget {
                   cuandoWidget,
                   const SizedBox(height: 18),
                   detalleWidget,
-                  const SizedBox(height: 18),
-                  if (enBanco)
-                    alVoucherWidget
-                  else ...[
-                    contraparteWidget,
-                    const SizedBox(height: 6),
-                    masDatosWidget,
+                  if (cliente.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    ...cliente,
                   ],
-                  const SizedBox(height: 14),
-                  comprobantesWidget,
+                  if (mostrarComprobantes) ...[
+                    const SizedBox(height: 14),
+                    comprobantesWidget,
+                  ],
                 ],
               ),
             ),

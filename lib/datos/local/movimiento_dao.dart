@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../dominio/almacen.dart';
 import '../../dominio/enums.dart';
 import '../../dominio/movimiento.dart';
+import '../../dominio/tablas_sunat.dart';
 import '../db/base_datos.dart';
 import '../db/esquema.dart';
 
@@ -82,7 +83,8 @@ class MovimientoDao {
   /// El siguiente número de una serie que emite la app. Cuenta también lo
   /// borrado y lo anulado: un número de comprobante no se vuelve a usar.
   /// Sólo mira lo que entró (ventas y adelantos): una compra también puede
-  /// traer una F001, pero es la serie de su proveedor.
+  /// traer una F001, pero es la serie de su proveedor. Las boletas del día
+  /// van en la misma serie que las de cada venta.
   static Future<int> siguienteComprobante(
     DatabaseExecutor ejecutor,
     String tipoDoc,
@@ -94,7 +96,17 @@ class MovimientoDao {
       'WHERE tipo = ? AND doc_tipo = ? AND doc_serie = ?',
       [Tipo.entro.name, tipoDoc, serie],
     );
-    return ((r.first['tope'] as int?) ?? 0) + 1;
+    var tope = (r.first['tope'] as int?) ?? 0;
+    if (tipoDoc == TablasSunat.boleta) {
+      final delDia = await ejecutor.rawQuery(
+        'SELECT MAX(numero) AS tope FROM ${Esquema.tablaBoletasDia} '
+        'WHERE serie = ?',
+        [serie],
+      );
+      final ultima = (delDia.first['tope'] as int?) ?? 0;
+      if (ultima > tope) tope = ultima;
+    }
+    return tope + 1;
   }
 
   /// Marca el original como anulado, dentro de la transacción que guarda el

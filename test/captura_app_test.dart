@@ -11,21 +11,30 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:mi_caja/core/tema.dart';
-import 'package:mi_caja/datos/auth/autenticador_local.dart';
+import 'package:mi_caja/datos/auth/autenticador_usuarios.dart';
 import 'package:mi_caja/datos/local/evidencias.dart';
 import 'package:mi_caja/datos/local/selector_voucher.dart';
 import 'package:mi_caja/datos/ocr/lector_voucher.dart';
 import 'package:mi_caja/datos/repositorio/repositorio_demo.dart';
+import 'package:mi_caja/datos/repositorio/repositorio_movimientos.dart';
+import 'package:mi_caja/dominio/boleta_dia.dart';
 import 'package:mi_caja/dominio/categoria.dart';
 import 'package:mi_caja/dominio/efectivo.dart';
 import 'package:mi_caja/dominio/enums.dart';
 import 'package:mi_caja/dominio/fondo.dart';
+import 'package:mi_caja/dominio/igv.dart';
 import 'package:mi_caja/dominio/jornada.dart';
 import 'package:mi_caja/dominio/movimiento.dart';
 import 'package:mi_caja/dominio/negocio.dart';
 import 'package:mi_caja/dominio/pcge.dart';
+import 'package:mi_caja/dominio/servicio.dart';
+import 'package:mi_caja/dominio/usuario.dart';
 import 'package:mi_caja/estado/estado_caja.dart';
 import 'package:mi_caja/ui/inicio.dart';
+import 'package:mi_caja/ui/inventario/inventario_ventana.dart';
+import 'package:mi_caja/ui/puerta.dart';
+import 'package:mi_caja/ui/shell/encabezado.dart';
+import 'package:mi_caja/ui/widgets/selector_producto.dart';
 import 'package:mi_caja/ui/login/login_pagina.dart';
 import 'package:provider/provider.dart';
 
@@ -185,6 +194,22 @@ class _RepositorioEnMemoria extends RepositorioDemo {
     for (final m in _datos)
       if (cuenta == null || m.cuenta == cuenta) m,
   ]..sort((a, b) => b.fecha.compareTo(a.fecha));
+
+  /// Las boletas de los datos de ejemplo también cuentan para el número que
+  /// sigue.
+  @override
+  Future<BoletaDia> guardarBoletaDia(
+    String serie,
+    BoletaDia Function(int numero, List<BoletaDia> existentes) construir,
+  ) {
+    var tope = 0;
+    for (final m in _datos) {
+      if (m.docSerie != serie) continue;
+      final n = int.tryParse(m.docNumero ?? '') ?? 0;
+      if (n > tope) tope = n;
+    }
+    return super.guardarBoletaDia(serie, (n, ya) => construir(n + tope, ya));
+  }
 }
 
 /// Un mes parecido al del libro de prueba: ventas en efectivo y por Yape, una
@@ -269,6 +294,160 @@ List<Movimiento> _datos() {
   ];
 }
 
+/// Lo de [_datos] más lo nuevo: ventas fiadas con sus pagos (Rosa debe una
+/// parte, Juan todo, Carmen ya pagó), tres ventas chicas de hoy sin
+/// comprobante que esperan su boleta del día y una venta de servicios.
+List<Movimiento> _datosConFiado() {
+  final hoy = DateTime.now();
+  var n = 100;
+  Movimiento m(
+    int haceDias,
+    int hora,
+    int minuto,
+    int centavos,
+    MedioPago medio, {
+    String categoria = 'ventas',
+    String? fiadoA,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? nombre,
+  }) {
+    n++;
+    final fecha = DateTime(
+      hoy.year,
+      hoy.month,
+      hoy.day - haceDias,
+      hora,
+      minuto,
+    );
+    final venta = categoria == 'ventas';
+    final boleta = venta && !sinComprobante;
+    return Movimiento(
+      id: 'f$n',
+      numero: n,
+      tipo: Tipo.entro,
+      centavos: centavos,
+      categoriaId: categoria,
+      concepto: '',
+      medio: medio,
+      fecha: fecha,
+      creadoEn: fecha,
+      actualizadoEn: fecha,
+      cuentaAsociada: Categoria.porId(categoria).cuentaAsociada,
+      igvCentavos: venta ? Igv.desagregar(centavos).igv : 0,
+      contraparte: fiadoA,
+      clienteFiado: fiadoA,
+      numeroTransaccion: medio == MedioPago.yape ? '0${n}48' : null,
+      sinComprobante: sinComprobante,
+      servicios: servicios,
+      mercaderiaNombre: nombre,
+      costoCentavos: servicios.isEmpty ? null : 0,
+      numeroBoleta: boleta ? n - 90 : null,
+      docTipo: boleta ? '03' : null,
+      docSerie: boleta ? 'B001' : null,
+      docNumero: boleta ? '${n - 90}' : null,
+      sync: EstadoSync.local,
+    );
+  }
+
+  return [
+    ..._datos(),
+    m(
+      6,
+      16,
+      20,
+      4500,
+      MedioPago.fiado,
+      fiadoA: 'Carmen Díaz',
+      nombre: 'Leche evaporada 400 g y 5 más',
+    ),
+    m(
+      2,
+      18,
+      5,
+      4500,
+      MedioPago.efectivo,
+      categoria: 'cobros_fiado',
+      fiadoA: 'Carmen Díaz',
+    ),
+    m(
+      3,
+      10,
+      15,
+      2360,
+      MedioPago.fiado,
+      fiadoA: 'Rosa Quispe',
+      nombre: 'Arroz extra 5 kg',
+    ),
+    m(
+      1,
+      17,
+      40,
+      1000,
+      MedioPago.efectivo,
+      categoria: 'cobros_fiado',
+      fiadoA: 'Rosa Quispe',
+    ),
+    m(
+      1,
+      19,
+      10,
+      850,
+      MedioPago.fiado,
+      fiadoA: 'Juan Pérez',
+      nombre: 'Atún en lata 170 g y Fideos tallarín 500 g',
+    ),
+    m(
+      0,
+      8,
+      20,
+      250,
+      MedioPago.efectivo,
+      sinComprobante: true,
+      nombre: 'Galletas de soda',
+    ),
+    m(
+      0,
+      9,
+      5,
+      400,
+      MedioPago.yape,
+      sinComprobante: true,
+      nombre: 'Azúcar rubia 1 kg',
+    ),
+    m(
+      0,
+      9,
+      40,
+      1240,
+      MedioPago.fiado,
+      fiadoA: 'Rosa Quispe',
+      nombre: 'Aceite vegetal 1 L y Azúcar rubia 1 kg',
+    ),
+    m(
+      0,
+      11,
+      30,
+      150,
+      MedioPago.efectivo,
+      sinComprobante: true,
+      nombre: 'Galletas de soda',
+    ),
+    m(
+      0,
+      12,
+      10,
+      7080,
+      MedioPago.yape,
+      nombre: 'Instalación de terma y Flete',
+      servicios: const [
+        ServicioVendido(descripcion: 'Instalación de terma', importe: 5000),
+        ServicioVendido(descripcion: 'Flete', importe: 1000),
+      ],
+    ),
+  ];
+}
+
 final _negocio = Negocio(
   razonSocial: 'LIBERTAD SA',
   documento: '11902816511',
@@ -303,6 +482,93 @@ List<Jornada> _unaCajaAbierta() => [
   ),
 ];
 
+/// La bodega de las capturas: uno sin precio (lo pone el administrador),
+/// uno sin stock y uno con el precio debajo del costo más el IGV.
+/// costoTotal: sin IGV, de todo lo que hay. precioVenta: con IGV, por und.
+const _bodega = [
+  ProductoPorImportar(
+    nombre: 'Arroz extra 5 kg',
+    codigo: 'AR05',
+    cantidad: 24000,
+    costoTotal: 44400,
+    precioVenta: 2590,
+  ),
+  ProductoPorImportar(
+    nombre: 'Aceite vegetal 1 L',
+    codigo: 'AC01',
+    cantidad: 30000,
+    costoTotal: 21600,
+    precioVenta: 1050,
+  ),
+  ProductoPorImportar(
+    nombre: 'Azúcar rubia 1 kg',
+    codigo: 'AZ01',
+    cantidad: 40000,
+    costoTotal: 12400,
+    precioVenta: 420,
+  ),
+  ProductoPorImportar(
+    nombre: 'Leche evaporada 400 g',
+    codigo: 'LE04',
+    cantidad: 48000,
+    costoTotal: 15840,
+    precioVenta: 450,
+  ),
+  ProductoPorImportar(
+    nombre: 'Fideos tallarín 500 g',
+    codigo: 'FI05',
+    cantidad: 60000,
+    costoTotal: 12600,
+    precioVenta: 300,
+  ),
+  ProductoPorImportar(
+    nombre: 'Atún en lata 170 g',
+    codigo: 'AT17',
+    cantidad: 36000,
+    costoTotal: 17280,
+    precioVenta: 690,
+  ),
+  ProductoPorImportar(
+    nombre: 'Gaseosa 1.5 L',
+    codigo: 'GA15',
+    precioVenta: 750,
+  ),
+  ProductoPorImportar(
+    nombre: 'Detergente 1 kg',
+    codigo: 'DE01',
+    cantidad: 15000,
+    costoTotal: 9600,
+  ),
+  ProductoPorImportar(
+    nombre: 'Galletas de soda',
+    codigo: 'GS01',
+    cantidad: 100000,
+    costoTotal: 9000,
+    precioVenta: 100,
+  ),
+  ProductoPorImportar(
+    nombre: 'Papel higiénico x4',
+    codigo: 'PH04',
+    cantidad: 20000,
+    costoTotal: 9800,
+    precioVenta: 650,
+  ),
+  ProductoPorImportar(
+    nombre: 'Jabón de lavar',
+    codigo: 'JA01',
+    cantidad: 25000,
+    costoTotal: 6000,
+    precioVenta: 350,
+  ),
+  ProductoPorImportar(
+    nombre: 'Huevos x 15',
+    codigo: 'HU15',
+    cantidad: 12000,
+    costoTotal: 9360,
+    precioVenta: 1090,
+  ),
+];
+
 final _lienzo = GlobalKey();
 
 Widget _app(
@@ -311,17 +577,20 @@ Widget _app(
   List<Movimiento>? datos,
   List<Jornada>? cajas,
   FondoNegocio? fondo,
+  // Uno ya preparado (con usuarios y productos), en vez del de siempre.
+  RepositorioMovimientos? repo,
 }) {
   return RepaintBoundary(
     key: _lienzo,
     child: ChangeNotifierProvider(
       create: (_) => EstadoCaja(
-        _RepositorioEnMemoria(
-          datos ?? _datos(),
-          negocio ?? _negocio,
-          cajas: cajas,
-          fondo: fondo ?? (cajas == null ? null : _fondo()),
-        ),
+        repo ??
+            _RepositorioEnMemoria(
+              datos ?? _datos(),
+              negocio ?? _negocio,
+              cajas: cajas,
+              fondo: fondo ?? (cajas == null ? null : _fondo()),
+            ),
       ),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -378,6 +647,12 @@ Future<void> _capturar(WidgetTester tester, String nombre) async {
   final limite =
       _lienzo.currentContext!.findRenderObject()! as RenderRepaintBoundary;
 
+  // Las pruebas pintan las sombras como bloques grises. Para la foto, las de
+  // verdad; al terminar se dejan como estaban, que la prueba lo revisa.
+  debugDisableShadows = false;
+  _repintar(limite);
+  await tester.pump();
+
   // `runAsync` es obligatorio: `toImage` se resuelve en el hilo de rasterizado
   // y, dentro del reloj falso de las pruebas, esa promesa nunca llega.
   await tester.runAsync(() async {
@@ -390,6 +665,15 @@ Future<void> _capturar(WidgetTester tester, String nombre) async {
     await File('${salida.path}/$nombre.png')
         .writeAsBytes(bytes!.buffer.asUint8List());
   });
+
+  debugDisableShadows = true;
+  _repintar(limite);
+  await tester.pump();
+}
+
+void _repintar(RenderObject objeto) {
+  objeto.markNeedsPaint();
+  objeto.visitChildren(_repintar);
 }
 
 /// Los personajes animan en bucle: `pumpAndSettle` no terminaría nunca, así
@@ -421,7 +705,12 @@ void main() {
     _tamano(tester, const Size(1280, 720));
     await tester.pumpWidget(
       _app(
-        LoginPagina(autenticador: const AutenticadorLocal(), onEntrar: (_) {}),
+        LoginPagina(
+          autenticador: AutenticadorUsuarios(
+            RepositorioDemo().verificarUsuario,
+          ),
+          onEntrar: (_) {},
+        ),
       ),
     );
     await _esperar(tester);
@@ -432,7 +721,12 @@ void main() {
     _tamano(tester, const Size(390, 844));
     await tester.pumpWidget(
       _app(
-        LoginPagina(autenticador: const AutenticadorLocal(), onEntrar: (_) {}),
+        LoginPagina(
+          autenticador: AutenticadorUsuarios(
+            RepositorioDemo().verificarUsuario,
+          ),
+          onEntrar: (_) {},
+        ),
       ),
     );
     await _esperar(tester);
@@ -475,12 +769,10 @@ void main() {
     await _esperar(tester, pasos: 10);
     await tester.tap(find.text('Entró'));
     await _esperar(tester, pasos: 20);
-    // Con una categoría con IGV y un monto, para ver el desglose.
+    // Las ventas van por «Atender»: aquí entra lo que no es una venta.
     await tester.enterText(find.byType(TextField).first, '1180');
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Ventas'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Cobros de fiado'));
     await _esperar(tester, pasos: 10);
-    expect(find.text('Incluye IGV S/ 180.00'), findsOneWidget);
-    expect(find.text('El monto incluye IGV'), findsNothing);
     await _capturar(tester, 'app-registro-entro');
   });
 
@@ -619,7 +911,7 @@ void main() {
     await tester.tap(find.text('Entró'));
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Ventas'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Cobros de fiado'));
     await tester.enterText(find.byType(TextField).first, '2000');
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'app-entro-2000-efectivo');
@@ -680,18 +972,14 @@ void main() {
     await tester.tap(find.text('Entró'));
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Ventas'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Cobros de fiado'));
     await _esperar(tester, pasos: 5);
     await tester.enterText(find.byType(TextField).first, '102.40');
+    await tester.ensureVisible(find.text('Recibo interno'));
     await tester.tap(find.text('Recibo interno'));
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'app-registro-paso1');
 
-    await tester.tap(find.text('Continuar'));
-    await _esperar(tester, pasos: 10);
-    // El paso de mercadería: esta venta es un servicio, sin costo de venta.
-    await tester.tap(find.text('No es mercadería'));
-    await _esperar(tester, pasos: 5);
     await tester.tap(find.text('Continuar'));
     await _esperar(tester, pasos: 10);
     // Registra manualmente S/ 110 y el vuelto de S/ 7.60.
@@ -892,8 +1180,9 @@ void main() {
     ];
   }
 
-  /// Lo que entró y salió hoy en efectivo, con sus billetes.
-  List<Movimiento> deHoy() {
+  /// Lo que entró y salió hoy en efectivo, con sus billetes, y quién lo
+  /// registró.
+  List<Movimiento> deHoy({String? registradoPor}) {
     final hoy = DateTime.now();
     Movimiento m(
       int n,
@@ -925,6 +1214,7 @@ void main() {
           vuelto: Conteo.sugerir(entregado.total - centavos),
         ),
         sync: EstadoSync.local,
+        registradoPor: registradoPor,
       );
     }
 
@@ -1074,7 +1364,7 @@ void main() {
     await tester.tap(find.text('Entró'));
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Ventas'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Cobros de fiado'));
     await tester.enterText(find.byType(TextField).first, '25');
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'app-registro-caja-cerrada');
@@ -1153,5 +1443,580 @@ void main() {
     );
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'app-negocio-tesorero');
+  });
+
+  // --- Atender, Cobrar y precios ---
+
+  /// Una bodega con lo de todos los días: uno sin precio (lo pone el
+  /// administrador), uno sin stock y uno con el precio debajo del costo más
+  /// el IGV. Entran ayer, para que la venta de hoy salga después.
+  Future<void> conProductos(WidgetTester tester) async {
+    final estado = tester.element(find.byType(Inicio)).read<EstadoCaja>();
+    final ayer = DateTime.now().subtract(const Duration(days: 1));
+    for (final p in _bodega) {
+      await estado.crearProducto(p, fecha: ayer);
+    }
+    await _esperar(tester, pasos: 5);
+  }
+
+  Future<void> abrirAtender(WidgetTester tester) async {
+    await tester.tap(find.text('Atender').first);
+    await _esperar(tester, pasos: 20);
+  }
+
+  Future<void> llevar(
+    WidgetTester tester,
+    String producto, [
+    int veces = 1,
+  ]) async {
+    for (var i = 0; i < veces; i++) {
+      await tester.tap(find.text(producto).first);
+      await _esperar(tester, pasos: 3);
+    }
+  }
+
+  Finder campoConHint(String hint) => find.byWidgetPredicate(
+    (w) => w is TextField && w.decoration?.hintText == hint,
+  );
+
+  testWidgets('venta: atender, descuento y cobro en efectivo', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await abrirAtender(tester);
+    await llevar(tester, 'Arroz extra 5 kg', 2);
+    await llevar(tester, 'Aceite vegetal 1 L');
+    await llevar(tester, 'Leche evaporada 400 g', 3);
+
+    // Tocando la línea: la cantidad exacta o un descuento.
+    await tester.tap(find.text('Leche evaporada 400 g').last);
+    await _esperar(tester, pasos: 10);
+    await tester.enterText(campoConHint('0.00'), '0.50');
+    await _esperar(tester, pasos: 5);
+    await _capturar(tester, 'venta-editar-linea');
+    await tester.tap(find.text('Listo'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-atender');
+
+    await tester.tap(find.text('Cobrar S/ 75.30'));
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-cobrar');
+
+    await tester.tap(find.text('Continuar'));
+    await _esperar(tester, pasos: 10);
+    Future<void> poner(int indice, String valor) async {
+      final campo = campoConHint('0').at(indice);
+      await tester.ensureVisible(campo);
+      await tester.enterText(campo, valor);
+      await _esperar(tester, pasos: 3);
+    }
+
+    // Paga con S/ 100: el vuelto de S/ 24.70.
+    await poner(1, '1'); // S/ 100
+    await poner(14, '1'); // S/ 20 de vuelto
+    await poner(17, '2'); // S/ 2 de vuelto
+    await poner(19, '1'); // S/ 0.50 de vuelto
+    await poner(20, '1'); // S/ 0.20 de vuelto
+    await _esperar(tester, pasos: 5);
+    await _capturar(tester, 'venta-cobrar-vuelto');
+  });
+
+  testWidgets('venta: lo que falta para cobrar', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await abrirAtender(tester);
+
+    // Sin precio no se vende: se pone ahí mismo y queda en Inventario.
+    await tester.tap(find.text('Detergente 1 kg'));
+    await _esperar(tester, pasos: 10);
+    await tester.enterText(campoConHint('0.00'), '8.90');
+    await _esperar(tester, pasos: 5);
+    await _capturar(tester, 'venta-ponle-precio');
+    await tester.tap(find.text('Cancelar'));
+    await _esperar(tester, pasos: 10);
+
+    await tester.tap(find.text('Agregar servicio'));
+    await _esperar(tester, pasos: 10);
+    await tester.enterText(
+      campoConHint('Ej. Delivery, instalación, inyectable'),
+      'Delivery',
+    );
+    await tester.enterText(campoConHint('0.00'), '5');
+    await _esperar(tester, pasos: 5);
+    await _capturar(tester, 'venta-servicio');
+    await tester.tap(find.text('Cancelar'));
+    await _esperar(tester, pasos: 10);
+
+    // Hasta S/ 5.00 puede ir sin comprobante.
+    await llevar(tester, 'Galletas de soda', 3);
+    await tester.tap(find.text('Cobrar S/ 3.00'));
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Sin comprobante'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-sin-comprobante');
+  });
+
+  testWidgets('venta: factura por Yape', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await abrirAtender(tester);
+    await llevar(tester, 'Arroz extra 5 kg', 4);
+    await tester.tap(find.text('Cobrar S/ 103.60'));
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Yape / Plin'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Factura'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-factura');
+    await tester.tap(find.text('Continuar'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'venta-factura-voucher');
+  });
+
+  testWidgets('venta en el celular', (tester) async {
+    _tamano(tester, const Size(390, 844));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-celular-inicio');
+    await abrirAtender(tester);
+    // Los de la primera fila: la grilla arma sólo lo que se ve.
+    await llevar(tester, 'Arroz extra 5 kg');
+    await llevar(tester, 'Aceite vegetal 1 L', 2);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-celular');
+    await tester.tap(find.textContaining('· ver'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'venta-celular-cuenta');
+  });
+
+  testWidgets('inicio con Atender y el aviso de precios', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'inicio-atender');
+  });
+
+  testWidgets('entró sin ventas y «Más opciones»', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Entró'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'entro-categorias');
+    await tester.tap(find.text('Más opciones'));
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Activos y financiamiento'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'entro-mas-opciones');
+  });
+
+  testWidgets('precios en el inventario', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    InventarioVentana.abrir(tester.element(find.byType(Inicio)));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'inventario-productos');
+    // Las fichas llevan la cuenta: «Sin precio · 1».
+    Finder filtro(String nombre) => find.ancestor(
+      of: find.textContaining('$nombre ·'),
+      matching: find.byType(ChoiceChip),
+    );
+    await tester.tap(filtro('Sin precio'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'inventario-sin-precio');
+    await tester.tap(filtro('Precio bajo'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'inventario-precio-bajo');
+    await tester.tap(find.byTooltip('Acciones del producto').first);
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Editar producto'));
+    await _esperar(tester, pasos: 20);
+    // El precio, con la ayuda: está debajo del costo más el IGV.
+    final precio = find.byWidgetPredicate(
+      (w) =>
+          w is TextField &&
+          w.decoration?.labelText == 'Precio de venta (con IGV)',
+    );
+    await tester.ensureVisible(precio);
+    await tester.drag(
+      find.byType(SingleChildScrollView).last,
+      const Offset(0, -120),
+    );
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'producto-precio');
+  });
+
+  // --- Fiado, servicios, boleta del día y corregir una venta ---
+
+  testWidgets('inicio: lo que te deben y la boleta del día', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(
+      _app(inicio, datos: _datosConFiado(), cajas: _unaCajaAbierta()),
+    );
+    // Las cifras cuentan hasta su valor: se espera a que terminen.
+    await _esperar(tester);
+    await _capturar(tester, 'inicio-fiado-boleta-dia');
+
+    await tester.tap(find.textContaining('Te deben'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'fiados-lista');
+    await tester.tap(find.text('Rosa Quispe'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'fiados-detalle');
+    await tester.tap(find.byTooltip('Cerrar').last);
+    await _esperar(tester, pasos: 20);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Emitir'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'boleta-dia-confirmar');
+    await tester.tap(find.widgetWithText(FilledButton, 'Emitir').last);
+    await _esperar(tester, pasos: 30);
+    await _capturar(tester, 'boleta-dia');
+  });
+
+  testWidgets('venta: servicio en la cuenta y fiado al cobrar', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(
+      _app(inicio, datos: _datosConFiado(), cajas: _unaCajaAbierta()),
+    );
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await abrirAtender(tester);
+    await llevar(tester, 'Arroz extra 5 kg');
+    await llevar(tester, 'Aceite vegetal 1 L');
+    await tester.tap(find.text('Agregar servicio'));
+    await _esperar(tester, pasos: 10);
+    await tester.enterText(
+      campoConHint('Ej. Delivery, instalación, inyectable'),
+      'Delivery',
+    );
+    await tester.enterText(campoConHint('0.00'), '3');
+    await _esperar(tester, pasos: 5);
+    await tester.tap(find.text('Agregar a la venta'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-con-servicio');
+
+    await tester.tap(find.textContaining('Cobrar S/'));
+    await _esperar(tester, pasos: 20);
+    final fiado = find.widgetWithText(ChoiceChip, 'Fiado');
+    await tester.ensureVisible(fiado);
+    await tester.tap(fiado);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-fiado');
+    final nombre = campoConHint('Nombre del cliente');
+    await tester.ensureVisible(nombre);
+    await tester.enterText(nombre, 'Rosa Quispe');
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'venta-fiado-cliente');
+  });
+
+  testWidgets('entró: cobro de fiado, ¿quién paga?', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(
+      _app(inicio, datos: _datosConFiado(), cajas: _unaCajaAbierta()),
+    );
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Entró').first);
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Cobros de fiado'));
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Rosa Quispe · S/ 26.00'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'cobro-fiado-quien-paga');
+  });
+
+  testWidgets('historial: papeles y corregir una venta en Atender', (
+    tester,
+  ) async {
+    _tamano(tester, escritorio);
+    await tester.pumpWidget(
+      _app(inicio, datos: _datosConFiado(), cajas: _unaCajaAbierta()),
+    );
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await tester.tap(find.text('Historial'));
+    await _esperar(tester);
+    await _capturar(tester, 'historial-fiado');
+
+    final papeles = find.byTooltip('Recibo, boleta y voucher');
+    await tester.tap(papeles.at(1));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'papeles-sin-comprobante');
+    await tester.tap(find.byTooltip('Cerrar').last);
+    await _esperar(tester, pasos: 20);
+    await tester.tap(papeles.at(2));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'papeles-fiado');
+    await tester.tap(find.byTooltip('Cerrar').last);
+    await _esperar(tester, pasos: 20);
+
+    await tester.tap(papeles.first);
+    await _esperar(tester, pasos: 20);
+    final corregir = find.text('Anular y volver a registrar');
+    await tester.ensureVisible(corregir);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'papeles-venta-servicios');
+    await tester.tap(corregir);
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'venta-corregir');
+  });
+
+  testWidgets('fiado y boleta del día en el celular', (tester) async {
+    _tamano(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      _app(inicio, datos: _datosConFiado(), cajas: _unaCajaAbierta()),
+    );
+    await _esperar(tester);
+    await _capturar(tester, 'celular-inicio-fiado');
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -260));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'celular-inicio-fiado-abajo');
+    await tester.tap(find.textContaining('Te deben'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'celular-fiados');
+    await tester.tap(find.text('Rosa Quispe'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'celular-fiados-detalle');
+  });
+
+  testWidgets('compra: el precio de venta en la línea', (tester) async {
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(inicio, cajas: _unaCajaAbierta()));
+    await _esperar(tester, pasos: 10);
+    await conProductos(tester);
+    await tester.tap(find.text('Salió'));
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Yape / Plin'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Mercadería'));
+    await tester.enterText(find.byType(TextField).first, '64');
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Continuar'));
+    await _esperar(tester, pasos: 20);
+    await tester.tap(find.text('Agregar producto'));
+    await _esperar(tester, pasos: 10);
+    final selector = find.byType(SelectorProducto).first;
+    await tester.ensureVisible(selector);
+    await tester.tap(selector);
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Detergente 1 kg').last);
+    await _esperar(tester, pasos: 10);
+    Finder campo(String etiqueta) => find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == etiqueta,
+    );
+    await tester.enterText(campo('Cantidad').first, '10');
+    await tester.enterText(campo('Importe de la línea').first, '64');
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'compra-precio-venta');
+  });
+
+  // --- Usuarios y roles ---
+
+  /// La bodega con tres personas: el administrador de fábrica, Rosa (cajera
+  /// de la semana, que ya eligió su contraseña) y Pedro (almacenero, que
+  /// todavía no). Lo de hoy en efectivo lo registró Rosa, menos la compra:
+  /// las compras las hace el administrador.
+  Future<
+    ({_RepositorioEnMemoria repo, Usuario admin, Usuario rosa, Usuario pedro})
+  >
+  conEquipo({bool conAbierta = true}) async {
+    final repo = _RepositorioEnMemoria(
+      [
+        ..._datos(),
+        if (conAbierta)
+          for (final m in deHoy(registradoPor: 'rosa'))
+            if (m.categoriaId != 'mercaderia') m,
+      ],
+      _negocio,
+      cajas: cajasDePrueba(conAbierta: conAbierta),
+      fondo: _fondo(),
+    );
+    final admin = (await repo.leerUsuarios()).single;
+    final rosa = await repo.cambiarClave(
+      (await repo.crearUsuario(
+        nombre: 'Rosa Quispe',
+        usuario: 'rosa',
+        clave: 'clave-rosa',
+        rol: Rol.cajero,
+        ventana: VentanaCajero.semana,
+        creadoPor: admin.usuario,
+      )).id,
+      nueva: 'rosa-propia',
+    );
+    final pedro = await repo.crearUsuario(
+      nombre: 'Pedro Huamán',
+      usuario: 'pedro',
+      clave: 'clave-pedro',
+      rol: Rol.almacenero,
+      creadoPor: admin.usuario,
+    );
+    await repo.importarProductos(
+      _bodega,
+      fecha: DateTime.now().subtract(const Duration(days: 1)),
+    );
+    return (repo: repo, admin: admin, rosa: rosa, pedro: pedro);
+  }
+
+  Future<void> montarCon(
+    WidgetTester tester,
+    _RepositorioEnMemoria repo,
+    Usuario quien, {
+    Size tamano = const Size(1280, 720),
+  }) async {
+    _tamano(tester, tamano);
+    await tester.pumpWidget(
+      _app(
+        Inicio(sesion: quien, onSalir: () {}),
+        repo: repo,
+      ),
+    );
+    await _esperar(tester);
+  }
+
+  testWidgets('usuarios: el menú, la lista y uno nuevo', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.admin);
+    await tester.tap(find.byType(MenuUsuario));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'usuarios-menu');
+
+    await tester.tap(find.text('Usuarios').last);
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'usuarios-lista');
+
+    await tester.tap(find.text('Nuevo usuario'));
+    await _esperar(tester, pasos: 20);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nombre'),
+      'Lucía Ramos',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Usuario para entrar'),
+      'lucia',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Contraseña para la primera vez'),
+      'lucia-2026',
+    );
+    await tester.tap(find.text(Rol.cajero.etiqueta).last);
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'usuarios-nuevo');
+
+    await tester.ensureVisible(find.text(VentanaCajero.semana.etiqueta));
+    await tester.tap(find.text(VentanaCajero.semana.etiqueta));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'usuarios-nuevo-ventana');
+  });
+
+  testWidgets('usuarios: la primera vez elige su contraseña', (tester) async {
+    final equipo = await conEquipo();
+    _tamano(tester, const Size(1280, 720));
+    await tester.pumpWidget(_app(const Puerta(), repo: equipo.repo));
+    await _esperar(tester, pasos: 10);
+    await tester.enterText(find.byType(TextField).first, 'pedro');
+    await tester.enterText(find.byType(TextField).last, 'clave-pedro');
+    await tester.tap(find.text('Entrar a mi caja'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(duracionFestejo + const Duration(milliseconds: 50));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'usuarios-primera-vez');
+  });
+
+  testWidgets('cajero: su caja y su menú', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.rosa);
+    await _capturar(tester, 'cajero-arqueo');
+
+    await tester.tap(find.byType(MenuUsuario));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'cajero-menu');
+  });
+
+  testWidgets('cajero: abre la caja sin ver lo guardado', (tester) async {
+    final equipo = await conEquipo(conAbierta: false);
+    await montarCon(
+      tester,
+      equipo.repo,
+      equipo.rosa,
+      tamano: const Size(1280, 900),
+    );
+    await tester.tap(find.text('Con otro monto'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'cajero-abrir-caja');
+  });
+
+  testWidgets('cajero: su historial', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.rosa);
+    await tester.tap(find.text('Historial').first);
+    await _esperar(tester);
+    await _capturar(tester, 'cajero-historial');
+  });
+
+  testWidgets('cajero: un gasto chico en «Salió»', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.rosa);
+    await tester.tap(find.text('Salió').first);
+    await _esperar(tester, pasos: 20);
+    await tester.enterText(find.byType(TextField).first, '5.50');
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'cajero-salio');
+  });
+
+  testWidgets('cajero: sin precio, avisa al administrador', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.rosa);
+    await abrirAtender(tester);
+    await tester.tap(find.text('Detergente 1 kg').first);
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'cajero-falta-precio');
+  });
+
+  testWidgets('cajero: en el celular', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(
+      tester,
+      equipo.repo,
+      equipo.rosa,
+      tamano: const Size(390, 844),
+    );
+    await _capturar(tester, 'cajero-celular');
+    await tester.tap(find.byTooltip('Secciones'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'cajero-celular-menu');
+  });
+
+  testWidgets('almacenero: directo al inventario', (tester) async {
+    final equipo = await conEquipo();
+    await montarCon(tester, equipo.repo, equipo.pedro);
+    await _capturar(tester, 'almacenero-inventario');
+
+    await tester.tap(find.byType(MenuUsuario));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'almacenero-menu');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _esperar(tester, pasos: 10);
+
+    // Ve el costo, pero el precio lo pone el administrador.
+    await tester.tap(find.byTooltip('Acciones del producto').first);
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Editar producto'));
+    await _esperar(tester, pasos: 20);
+    await tester.ensureVisible(find.textContaining('el administrador'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'almacenero-producto');
   });
 }

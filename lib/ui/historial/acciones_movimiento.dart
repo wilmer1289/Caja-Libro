@@ -10,12 +10,18 @@ import '../../datos/local/selector_voucher.dart';
 import '../../datos/ocr/lector_voucher.dart';
 import '../../dominio/banco.dart';
 import '../../dominio/boleta.dart';
+import '../../dominio/boleta_dia.dart';
+import '../../dominio/categoria.dart';
 import '../../dominio/enums.dart';
+import '../../dominio/fiado.dart';
 import '../../dominio/lectura_voucher.dart';
 import '../../dominio/movimiento.dart';
 import '../../dominio/pcge.dart';
 import '../../dominio/recibo.dart';
 import '../../estado/estado_caja.dart';
+import '../atender/atender_pagina.dart';
+import '../fiado/fiados_ventana.dart';
+import '../formatos/boleta_del_dia.dart';
 import '../formatos/recibo_hoja.dart';
 import '../registro/registro_hoja.dart';
 import '../widgets/voucher_adjunto.dart';
@@ -186,6 +192,14 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
     Movimiento movimiento,
   ) async {
     try {
+      // Una venta se corrige donde se hizo: en «Atender», con lo que llevaba
+      // el cliente ya en la cuenta, y se vuelve a cobrar.
+      if (movimiento.tipo == Tipo.entro &&
+          movimiento.categoriaId == Categoria.ventas.id) {
+        final nuevo = await AtenderPagina.abrir(context, original: movimiento);
+        if (nuevo != null && mounted) Navigator.of(context).pop();
+        return;
+      }
       final lineas = await estado.leerLineasDe(movimiento.id);
       if (!mounted) return;
       final nuevo = await RegistroHoja.abrir(
@@ -221,10 +235,7 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
     final recibo = m.numeroRecibo == null
         ? null
         : Recibo(negocio: negocio, movimiento: m);
-    final itemsBoleta = ItemComprobante.de(
-      estado.lineasDe(m.id),
-      estado.producto,
-    );
+    final itemsBoleta = estado.itemsDeBoleta(m);
     final boleta = m.numeroBoleta == null
         ? null
         : Boleta(negocio: negocio, movimiento: m, items: itemsBoleta);
@@ -237,11 +248,25 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
     final enCajaCerrada = estado.cajas.any(
       (caja) => !caja.abierta && caja.incluye(m, ajustes: estado.ajustes),
     );
+    // Una venta chica sin comprobante que ya va en una boleta del día queda
+    // como está: la boleta ya se emitió con ella.
+    final boletaDia = estado.boletaDiaDe(m.id);
+    DiaSinBoleta? diaPendiente;
+    if (boletaDia == null && BoletasDelDia.vaEnBoletaDelDia(m)) {
+      final dia = BoletasDelDia.diaDe(m.fecha);
+      for (final d in estado.diasSinBoleta) {
+        if (d.fecha == dia) diaPendiente = d;
+      }
+    }
+    final pagoDeFiado = CuentasFiado.esPagoDeFiado(m);
+    // Anular o corregir es sólo del administrador.
     final puedeCorregir =
+        estado.permisos.anula &&
         !m.anulado &&
         !estado.mesCerrado(m.fecha) &&
         !enCajaCerrada &&
-        !tieneDevoluciones;
+        !tieneDevoluciones &&
+        boletaDia == null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -308,197 +333,270 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _Papel(
-                icono: Icons.receipt_long_rounded,
-                titulo: 'Recibo interno',
-                detalle: recibo == null
-                    ? 'Este movimiento se guardó sin recibo'
-                    : 'N° ${recibo.numero} · para firmar',
-                acciones: recibo == null
-                    ? [
-                        _Accion(
-                          icono: Icons.add_rounded,
-                          texto: 'Emitir recibo',
-                          principal: true,
-                          onTap: _ocupado
-                              ? null
-                              : () => _ejecutar(() async {
-                                  await estado.emitirRecibo(
-                                    m,
-                                    tesorero: negocio.tesorero,
-                                  );
-                                  return 'Recibo emitido';
-                                }),
+        // Los papeles se desplazan: una venta por banco con boleta, voucher
+        // y corrección no entra en una pantalla baja.
+        Flexible(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (m.esFiado)
+                  _Papel(
+                    icono: Icons.handshake_outlined,
+                    titulo: 'Fiado a ${m.clienteFiado ?? 'un cliente'}',
+                    detalle:
+                        'No entró plata: se cobra en Entró → Cobros de fiado.\n'
+                        '${resumenFiado(estado, m.clienteFiado ?? '')}.',
+                    acciones: [
+                      _Accion(
+                        icono: Icons.account_circle_outlined,
+                        texto: 'Ver su cuenta',
+                        principal: true,
+                        onTap: () => FiadosVentana.abrir(
+                          context,
+                          cliente: m.clienteFiado,
                         ),
-                      ]
-                    : [
+                      ),
+                    ],
+                  )
+                else
+                  _Papel(
+                    icono: Icons.receipt_long_rounded,
+                    titulo: 'Recibo interno',
+                    detalle: recibo == null
+                        ? 'Este movimiento se guardó sin recibo'
+                        : 'N° ${recibo.numero} · para firmar',
+                    acciones: recibo == null
+                        ? [
+                            _Accion(
+                              icono: Icons.add_rounded,
+                              texto: 'Emitir recibo',
+                              principal: true,
+                              onTap: _ocupado
+                                  ? null
+                                  : () => _ejecutar(() async {
+                                      await estado.emitirRecibo(
+                                        m,
+                                        tesorero: negocio.tesorero,
+                                      );
+                                      return 'Recibo emitido';
+                                    }),
+                            ),
+                          ]
+                        : [
+                            _Accion(
+                              icono: Icons.visibility_outlined,
+                              texto: 'Ver',
+                              onTap: () => ReciboHoja.abrir(
+                                context,
+                                movimiento: m,
+                                negocio: negocio,
+                              ),
+                            ),
+                            _Accion(
+                              icono: Icons.print_rounded,
+                              texto: 'Imprimir',
+                              onTap: _ocupado
+                                  ? null
+                                  : () => _ejecutar(() async {
+                                      await Impresion.imprimir(
+                                        await ExportadorPdf.recibo(recibo),
+                                        ExportadorPdf.nombreRecibo(recibo),
+                                      );
+                                      return 'Enviado a imprimir';
+                                    }),
+                            ),
+                          ],
+                  ),
+                if (pagoDeFiado) ...[
+                  const SizedBox(height: 10),
+                  _Papel(
+                    icono: Icons.handshake_outlined,
+                    titulo: 'Pago del fiado de ${m.clienteFiado}',
+                    detalle: '${resumenFiado(estado, m.clienteFiado!)}.',
+                    acciones: [
+                      _Accion(
+                        icono: Icons.account_circle_outlined,
+                        texto: 'Ver su cuenta',
+                        onTap: () => FiadosVentana.abrir(
+                          context,
+                          cliente: m.clienteFiado,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (boleta != null || ventaSinBoleta) ...[
+                  const SizedBox(height: 10),
+                  _Papel(
+                    icono: Icons.shopping_bag_outlined,
+                    titulo:
+                        boleta?.nombre ??
+                        (m.sinComprobante
+                            ? 'Sin comprobante'
+                            : 'Boleta de venta'),
+                    detalle: boleta == null
+                        ? m.sinComprobante
+                              ? boletaDia != null
+                                    ? 'Venta de hasta S/ 5.00: va en la boleta '
+                                          'del día ${boletaDia.numeroTexto}'
+                                    : 'Venta de hasta S/ 5.00 sin boleta: va en '
+                                          'la boleta del día, que se emite al '
+                                          'terminar el día'
+                              : 'Venta anterior a las boletas: no tiene número'
+                        : boleta.electronica
+                        ? boleta.numero
+                        : '${boleta.numero} · control interno',
+                    acciones: boleta == null
+                        ? [
+                            if (boletaDia != null)
+                              _Accion(
+                                icono: Icons.visibility_outlined,
+                                texto: 'Ver boleta del día',
+                                onTap: () =>
+                                    BoletaDelDia.ver(context, boletaDia),
+                              )
+                            else if (diaPendiente != null && !m.anulado)
+                              _Accion(
+                                icono: Icons.receipt_long_outlined,
+                                texto: 'Emitir boleta del día',
+                                onTap: _ocupado
+                                    ? null
+                                    : () => BoletaDelDia.emitir(
+                                        context,
+                                        diaPendiente!,
+                                      ),
+                              ),
+                          ]
+                        : [
+                            _Accion(
+                              icono: Icons.visibility_outlined,
+                              texto: 'Ver',
+                              onTap: () => BoletaHoja.abrir(
+                                context,
+                                movimiento: m,
+                                negocio: negocio,
+                                items: itemsBoleta,
+                              ),
+                            ),
+                            _Accion(
+                              icono: Icons.print_rounded,
+                              texto: 'Imprimir',
+                              onTap: _ocupado
+                                  ? null
+                                  : () => _ejecutar(() async {
+                                      await Impresion.imprimir(
+                                        await ExportadorPdf.boleta(boleta),
+                                        ExportadorPdf.nombreBoleta(boleta),
+                                      );
+                                      return 'Enviada a imprimir';
+                                    }),
+                            ),
+                            _Accion(
+                              icono: Icons.download_rounded,
+                              texto: 'Descargar',
+                              onTap: _ocupado
+                                  ? null
+                                  : () => _ejecutar(() async {
+                                      final ruta = await Impresion.descargar(
+                                        await ExportadorPdf.boleta(boleta),
+                                        ExportadorPdf.nombreBoleta(boleta),
+                                      );
+                                      return 'Guardada en $ruta';
+                                    }),
+                            ),
+                          ],
+                  ),
+                ],
+                if (m.enBanco) ...[
+                  const SizedBox(height: 10),
+                  _Papel(
+                    icono: Icons.account_balance_outlined,
+                    titulo: m.tieneVoucher
+                        ? 'Voucher del banco'
+                        : 'Voucher del banco · sin adjuntar',
+                    detalle: _detalleBanco(m, negocio.entidadFinanciera),
+                    acciones: [
+                      if (m.tieneVoucher)
                         _Accion(
                           icono: Icons.visibility_outlined,
                           texto: 'Ver',
-                          onTap: () => ReciboHoja.abrir(
-                            context,
-                            movimiento: m,
-                            negocio: negocio,
-                          ),
-                        ),
-                        _Accion(
-                          icono: Icons.print_rounded,
-                          texto: 'Imprimir',
                           onTap: _ocupado
                               ? null
-                              : () => _ejecutar(() async {
-                                  await Impresion.imprimir(
-                                    await ExportadorPdf.recibo(recibo),
-                                    ExportadorPdf.nombreRecibo(recibo),
-                                  );
-                                  return 'Enviado a imprimir';
-                                }),
+                              : () => _ejecutar(() => _verVoucher(m)),
                         ),
-                      ],
-              ),
-              if (boleta != null || ventaSinBoleta) ...[
-                const SizedBox(height: 10),
-                _Papel(
-                  icono: Icons.shopping_bag_outlined,
-                  titulo: boleta?.nombre ?? 'Boleta de venta',
-                  detalle: boleta == null
-                      ? 'Venta anterior a las boletas: no tiene número'
-                      : boleta.electronica
-                      ? boleta.numero
-                      : '${boleta.numero} · control interno',
-                  acciones: boleta == null
-                      ? const []
-                      : [
-                          _Accion(
-                            icono: Icons.visibility_outlined,
-                            texto: 'Ver',
-                            onTap: () => BoletaHoja.abrir(
-                              context,
-                              movimiento: m,
-                              negocio: negocio,
-                              items: itemsBoleta,
-                            ),
-                          ),
-                          _Accion(
-                            icono: Icons.print_rounded,
-                            texto: 'Imprimir',
-                            onTap: _ocupado
-                                ? null
-                                : () => _ejecutar(() async {
-                                    await Impresion.imprimir(
-                                      await ExportadorPdf.boleta(boleta),
-                                      ExportadorPdf.nombreBoleta(boleta),
-                                    );
-                                    return 'Enviada a imprimir';
-                                  }),
-                          ),
-                          _Accion(
-                            icono: Icons.download_rounded,
-                            texto: 'Descargar',
-                            onTap: _ocupado
-                                ? null
-                                : () => _ejecutar(() async {
-                                    final ruta = await Impresion.descargar(
-                                      await ExportadorPdf.boleta(boleta),
-                                      ExportadorPdf.nombreBoleta(boleta),
-                                    );
-                                    return 'Guardada en $ruta';
-                                  }),
-                          ),
-                        ],
-                ),
-              ],
-              if (m.enBanco) ...[
-                const SizedBox(height: 10),
-                _Papel(
-                  icono: Icons.account_balance_outlined,
-                  titulo: m.tieneVoucher
-                      ? 'Voucher del banco'
-                      : 'Voucher del banco · sin adjuntar',
-                  detalle: _detalleBanco(m, negocio.entidadFinanciera),
-                  acciones: [
-                    if (m.tieneVoucher)
+                      if (SelectorVoucher.instancia.puedeTomarFoto)
+                        _Accion(
+                          icono: Icons.photo_camera_outlined,
+                          texto: 'Tomar foto',
+                          principal: !m.tieneVoucher,
+                          onTap: _ocupado
+                              ? null
+                              : () => _ejecutar(
+                                  () =>
+                                      _adjuntarVoucher(estado, m, camara: true),
+                                ),
+                        ),
                       _Accion(
-                        icono: Icons.visibility_outlined,
-                        texto: 'Ver',
-                        onTap: _ocupado
-                            ? null
-                            : () => _ejecutar(() => _verVoucher(m)),
-                      ),
-                    if (SelectorVoucher.instancia.puedeTomarFoto)
-                      _Accion(
-                        icono: Icons.photo_camera_outlined,
-                        texto: 'Tomar foto',
-                        principal: !m.tieneVoucher,
+                        icono: Icons.upload_file_rounded,
+                        texto: m.tieneVoucher ? 'Cambiar' : 'Adjuntar',
+                        principal:
+                            !m.tieneVoucher &&
+                            !SelectorVoucher.instancia.puedeTomarFoto,
                         onTap: _ocupado
                             ? null
                             : () => _ejecutar(
-                                () => _adjuntarVoucher(estado, m, camara: true),
+                                () =>
+                                    _adjuntarVoucher(estado, m, camara: false),
                               ),
                       ),
-                    _Accion(
-                      icono: Icons.upload_file_rounded,
-                      texto: m.tieneVoucher ? 'Cambiar' : 'Adjuntar',
-                      principal:
-                          !m.tieneVoucher &&
-                          !SelectorVoucher.instancia.puedeTomarFoto,
-                      onTap: _ocupado
-                          ? null
-                          : () => _ejecutar(
-                              () => _adjuntarVoucher(estado, m, camara: false),
-                            ),
-                    ),
-                    _Accion(
-                      icono: Icons.edit_outlined,
-                      texto: 'Completar datos',
-                      onTap: _ocupado
-                          ? null
-                          : () => _ejecutar(() => _completarDatos(estado, m)),
-                    ),
-                  ],
-                ),
-              ],
-              if (puedeCorregir) ...[
-                const SizedBox(height: 10),
-                _Papel(
-                  icono: Icons.edit_note_rounded,
-                  titulo: 'Corrección del registro',
-                  detalle:
-                      'El original queda anulado y se conserva en el historial',
-                  acciones: [
-                    _Accion(
-                      icono: Icons.restart_alt_rounded,
-                      texto: 'Anular y volver a registrar',
-                      principal: true,
-                      onTap: _ocupado
-                          ? null
-                          : () => _anularYVolverARegistrar(estado, m),
-                    ),
-                  ],
-                ),
-              ],
-              if (_mensaje != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    _mensaje!,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: _error
-                          ? Tokens.salio
-                          : _advertencia
-                          ? const Color(0xFF6B520F)
-                          : Tokens.entro,
+                      _Accion(
+                        icono: Icons.edit_outlined,
+                        texto: 'Completar datos',
+                        onTap: _ocupado
+                            ? null
+                            : () => _ejecutar(() => _completarDatos(estado, m)),
+                      ),
+                    ],
+                  ),
+                ],
+                if (puedeCorregir) ...[
+                  const SizedBox(height: 10),
+                  _Papel(
+                    icono: Icons.edit_note_rounded,
+                    titulo: 'Corrección del registro',
+                    detalle: 'El original queda anulado y se conserva en el historial',
+                    acciones: [
+                      _Accion(
+                        icono: Icons.restart_alt_rounded,
+                        texto: 'Anular y volver a registrar',
+                        principal: true,
+                        onTap: _ocupado
+                            ? null
+                            : () => _anularYVolverARegistrar(estado, m),
+                      ),
+                    ],
+                  ),
+                ],
+                if (_mensaje != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      _mensaje!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _error
+                            ? Tokens.salio
+                            : _advertencia
+                            ? const Color(0xFF6B520F)
+                            : Tokens.entro,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 8),

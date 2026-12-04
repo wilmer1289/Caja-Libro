@@ -151,9 +151,10 @@ class ReglasAsiento {
     'regalias': 'de las regalías',
   };
 
-  /// La cuenta de efectivo según el medio: la caja o el banco.
+  /// La cuenta de efectivo según el medio: la caja o el banco. Un fiado no
+  /// tiene: no se cobra al vender.
   static String efectivoDe(MedioPago medio) =>
-      medio.cuenta == Cuenta.caja ? caja : banco;
+      medio.cuenta == Cuenta.banco ? banco : caja;
 
   /// Si una cuenta es un gasto por naturaleza (62 a 68), que en el PCGE se
   /// lleva a su destino (91) contra la 79. Las compras (60), la variación de

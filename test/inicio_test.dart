@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:mi_caja/datos/export/impresion.dart';
 import 'package:mi_caja/datos/repositorio/repositorio_demo.dart';
+import 'package:mi_caja/datos/repositorio/repositorio_movimientos.dart';
 import 'package:mi_caja/dominio/almacen.dart';
 import 'package:mi_caja/dominio/banco.dart';
 import 'package:mi_caja/dominio/boleta.dart';
@@ -19,6 +20,7 @@ import 'package:mi_caja/dominio/pcge.dart';
 import 'package:mi_caja/dominio/enums.dart';
 import 'package:mi_caja/dominio/movimiento.dart';
 import 'package:mi_caja/dominio/negocio.dart';
+import 'package:mi_caja/dominio/servicio.dart';
 import 'package:mi_caja/estado/estado_caja.dart';
 import 'package:mi_caja/ui/inicio.dart';
 import 'package:mi_caja/ui/negocio/negocio_pagina.dart';
@@ -196,6 +198,9 @@ class RepositorioFalso extends RepositorioDemo {
     Comprobante? comprobante,
     bool exportacion = false,
     bool sinIgv = false,
+    bool sinComprobante = false,
+    List<ServicioVendido> servicios = const [],
+    String? clienteFiado,
     String? registradoPor,
   }) async {
     final categoria = Categoria.porId(categoriaId);
@@ -222,9 +227,10 @@ class RepositorioFalso extends RepositorioDemo {
       situacion: situacion,
       rutaFoto: rutaFoto,
       numeroRecibo: conRecibo ? registrados.length + 1 : null,
-      numeroBoleta: Boleta.corresponde(categoria)
+      numeroBoleta: Boleta.corresponde(categoria) && !sinComprobante
           ? registrados.length + 1
           : null,
+      sinComprobante: sinComprobante,
       tesorero: conRecibo ? tesorero : null,
       detalleEfectivo: detalleEfectivo,
       sync: EstadoSync.local,
@@ -335,7 +341,7 @@ void main() {
       await avanzar(tester);
 
       expect(find.text('Aún no registraste nada'), findsOneWidget);
-      expect(find.text('Registrar mi primera venta'), findsOneWidget);
+      expect(find.text('Hacer mi primera venta'), findsOneWidget);
     },
   );
 
@@ -346,12 +352,13 @@ void main() {
     expect(find.textContaining(', usuario'), findsOneWidget);
   });
 
-  testWidgets('los dos botones de registro están siempre a la vista', (
+  testWidgets('Atender, Entró y Salió están siempre a la vista', (
     tester,
   ) async {
     await tester.pumpWidget(armar([]));
     await avanzar(tester);
 
+    expect(find.text('Atender'), findsOneWidget);
     expect(find.text('Entró'), findsOneWidget);
     expect(find.text('Salió'), findsOneWidget);
   });
@@ -505,21 +512,27 @@ void main() {
     expect(find.text('Reportes'), findsOneWidget);
   });
 
-  testWidgets('el IGV aparece como información automática de la categoría', (
+  testWidgets('las ventas van por «Atender»: Entró ya no las ofrece', (
     tester,
   ) async {
     escritorio(tester);
     await tester.pumpWidget(armar(variados));
     await tester.pumpAndSettle();
+
+    // «Atender» va primero: es lo que más se usa en el mostrador.
+    expect(
+      tester.getTopLeft(find.text('Atender')).dx,
+      lessThan(tester.getTopLeft(find.text('Entró')).dx),
+    );
+
     await abrirRegistro(tester, 'Entró');
-
+    expect(find.textContaining('Las ventas van por «Atender»'), findsOneWidget);
+    expect(chip('Ventas'), findsNothing);
     await tester.enterText(find.byType(TextField).first, '1180');
-    await tester.tap(chip('Ventas'));
+    await tester.tap(chip('Cobros de fiado'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Incluye IGV S/ 180.00'), findsOneWidget);
-    expect(find.text('El monto incluye IGV'), findsNothing);
-    expect(find.text('Sin IGV'), findsNothing);
+    // Un cobro de fiado no lleva IGV: ya lo llevó la venta.
+    expect(find.textContaining('Incluye IGV'), findsNothing);
   });
 
   testWidgets('entró y salió se abren en una ventana ancha, a dos columnas', (
@@ -569,7 +582,7 @@ void main() {
     },
   );
 
-  testWidgets('entró ofrece cuatro categorías a la vista y los seis medios', (
+  testWidgets('entró ofrece tres categorías a la vista y los seis medios', (
     tester,
   ) async {
     escritorio(tester);
@@ -577,17 +590,13 @@ void main() {
     await tester.pumpAndSettle();
     await abrirRegistro(tester, 'Entró');
 
-    for (final c in [
-      'Ventas',
-      'Cobros de fiado',
-      'Adelanto de cliente',
-      'Otros',
-    ]) {
+    for (final c in ['Cobros de fiado', 'Adelanto de cliente', 'Otros']) {
       expect(chip(c), findsOneWidget, reason: c);
     }
-    // Las de activos y financiamiento van en "Otra": se usan poco y no
-    // ocupan lugar entre las de todos los días. Sin "+" en las entradas.
-    expect(find.widgetWithText(ActionChip, 'Otra'), findsOneWidget);
+    expect(chip('Ventas'), findsNothing);
+    // Las de activos y financiamiento van en «Más opciones»: se usan poco y
+    // no ocupan lugar entre las de todos los días. Sin "+" en las entradas.
+    expect(find.widgetWithText(ActionChip, 'Más opciones'), findsOneWidget);
     expect(find.byTooltip('Agregar una categoría nueva'), findsNothing);
 
     for (final m in [
@@ -602,6 +611,16 @@ void main() {
     }
     expect(find.text('Otro'), findsNothing);
     expect(find.text('Otro medio'), findsNothing);
+
+    await tester.tap(find.text('Más opciones'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Activos y financiamiento'));
+    await tester.pumpAndSettle();
+    expect(find.text('Venta de activo fijo'), findsOneWidget);
+    expect(find.text('Cobro de préstamo'), findsOneWidget);
+    // Dividendos y regalías no son de una tienda: ya no se ofrecen.
+    expect(find.text('Dividendos'), findsNothing);
+    expect(find.text('Regalías'), findsNothing);
   });
 
   testWidgets('"Otros" pide la cuenta del plan contable y la guarda', (
@@ -684,10 +703,11 @@ void main() {
     await tester.pumpAndSettle();
     await abrirRegistro(tester, 'Salió');
 
-    // "Otros" ya no es ficha: después de Sueldos viene "Otra" y el "+".
+    // "Otros" ya no es ficha: después de Sueldos viene «Más opciones» y
+    // el "+".
     expect(chip('Sueldos'), findsOneWidget);
     expect(chip('Otros'), findsNothing);
-    expect(find.widgetWithText(ActionChip, 'Otra'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Más opciones'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Agregar una categoría nueva'));
     await tester.pumpAndSettle();
@@ -878,34 +898,37 @@ void main() {
   ) async {
     escritorio(tester);
     final repo = RepositorioFalso(variados);
+    await repo.importarProductos(
+      fecha: DateTime.now().subtract(const Duration(days: 1)),
+      [
+        const ProductoPorImportar(
+          nombre: 'Refrigeradora',
+          cantidad: 3000,
+          costoTotal: 150000,
+          precioVenta: 70000,
+        ),
+      ],
+    );
     await tester.pumpWidget(armar(variados, repo: repo));
     await tester.pumpAndSettle();
-    await abrirRegistro(tester, 'Entró');
+    await tester.tap(find.widgetWithText(FilledButton, 'Atender'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refrigeradora'));
+    await tester.pump();
+    await tester.tap(find.text('Cobrar S/ 700.00'));
+    await tester.pumpAndSettle();
 
     await tester.tap(chip('Yape / Plin'));
-    await tester.tap(chip('Ventas'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(TextField).first);
-    await tester.enterText(find.byType(TextField).first, '700');
     await tester.pumpAndSettle();
     // Por banco, el cliente se pide junto con el voucher.
     expect(
       find.textContaining('van en el paso siguiente, con el voucher'),
       findsOneWidget,
     );
-
-    await tester.tap(find.text('Continuar'));
-    await tester.pumpAndSettle();
-
-    // La venta pasa por Productos; los servicios conservan la opción
-    // explícita «No es mercadería» y no requieren líneas.
-    expect(find.text('Productos'), findsWidgets);
-    await tester.tap(find.text('No es mercadería'));
-    await tester.pumpAndSettle();
     await alVoucher(tester);
 
     expect(find.text('Cliente (obligatorio desde S/ 700)'), findsOneWidget);
-    await tester.tap(find.text('Guardar'));
+    await tester.tap(find.text('Cobrar').last);
     await tester.pumpAndSettle();
     expect(
       find.text('Desde S/ 700 el comprobante lleva el nombre del cliente'),
@@ -918,20 +941,31 @@ void main() {
     );
     expect(repo.registrados, isEmpty);
 
-    // Con 699.99 los dos son opcionales.
+    // Con un céntimo de descuento (S/ 699.99) los dos son opcionales.
     await tester.tap(find.text('Atrás'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Atrás'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '699.99');
+    expect(find.byType(RegistroHoja), findsNothing);
+    await tester.tap(find.text('Refrigeradora').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continuar'));
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == '0.00',
+      ),
+      '0.01',
+    );
+    await tester.tap(find.text('Listo'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continuar'));
+    await tester.tap(find.text('Cobrar S/ 699.99'));
     await tester.pumpAndSettle();
+    await tester.tap(chip('Yape / Plin'));
+    await tester.pumpAndSettle();
+    await alVoucher(tester);
     expect(find.text('Cliente: quién pagó'), findsOneWidget);
-    await tester.tap(find.text('Guardar'));
+    await tester.tap(find.text('Cobrar').last);
     await tester.pumpAndSettle();
+    expect(repo.registrados.single.centavos, 69999);
     expect(repo.registrados.single.numeroBoleta, isNotNull);
   });
 
@@ -1164,7 +1198,7 @@ void main() {
       await abrirRegistro(tester, 'Entró');
 
       await tester.tap(chip('Efectivo'));
-      await tester.tap(chip('Ventas'));
+      await tester.tap(chip('Cobros de fiado'));
       await tester.enterText(find.byType(TextField).first, '20');
       await tester.pumpAndSettle();
 
@@ -1195,6 +1229,46 @@ void main() {
       await tester.pumpAndSettle();
       await tocar(tester, find.text('Abrir la caja'));
       expect(find.byType(RegistroHoja), findsNothing);
+      expect(
+        find.text('Primero, cuenta el efectivo del negocio'),
+        findsOneWidget,
+      );
+      expect(repo.registrados, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'al cobrar en efectivo con la caja cerrada, «Abrir la caja» lleva al arqueo',
+    (tester) async {
+      escritorio(tester);
+      final repo = RepositorioFalso(variados);
+      await repo.importarProductos(
+        fecha: DateTime.now().subtract(const Duration(days: 1)),
+        [
+          const ProductoPorImportar(
+            nombre: 'Gaseosa',
+            cantidad: 10000,
+            costoTotal: 2000,
+            precioVenta: 350,
+          ),
+        ],
+      );
+      await tester.pumpWidget(armar(variados, repo: repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Atender'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gaseosa'));
+      await tester.pump();
+      await tester.tap(find.text('Cobrar S/ 3.50'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(chip('Efectivo'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('primero ábrela'), findsOneWidget);
+      await tocar(tester, find.text('Abrir la caja'));
+      // Se cierran «Cobrar» y «Atender», y queda el arqueo para abrirla.
+      expect(find.byType(RegistroHoja), findsNothing);
+      expect(find.text('Lo que lleva · 1'), findsNothing);
       expect(
         find.text('Primero, cuenta el efectivo del negocio'),
         findsOneWidget,

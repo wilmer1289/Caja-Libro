@@ -13,4 +13,5 @@ IconData iconoDeMedio(MedioPago medio) => switch (medio) {
   MedioPago.tarjetaCredito => Icons.credit_score_rounded,
   MedioPago.cheque => Icons.request_page_outlined,
   MedioPago.otro => Icons.more_horiz_rounded,
+  MedioPago.fiado => Icons.handshake_outlined,
 };

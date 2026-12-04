@@ -24,7 +24,10 @@ class _ResumenCajasPanelState extends State<ResumenCajasPanel> {
   @override
   Widget build(BuildContext context) {
     final estado = context.watch<EstadoCaja>();
-    final r = estado.resumenCajas(_periodo);
+    // El cajero elige entre los períodos que caben en su ventana de días.
+    final periodos = estado.periodosCajas;
+    final periodo = periodos.contains(_periodo) ? _periodo : periodos.last;
+    final r = estado.resumenCajas(periodo);
 
     return TarjetaClara(
       clip: true,
@@ -58,7 +61,8 @@ class _ResumenCajasPanelState extends State<ResumenCajasPanel> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
             child: _Periodos(
-              elegido: _periodo,
+              periodos: periodos,
+              elegido: periodo,
               onElegir: (p) => setState(() => _periodo = p),
             ),
           ),
@@ -66,7 +70,7 @@ class _ResumenCajasPanelState extends State<ResumenCajasPanel> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 22),
               child: Text(
-                _periodo == PeriodoCajas.todo
+                periodo == PeriodoCajas.todo
                     ? 'Todavía no abriste ninguna caja.'
                     : 'No hay cajas en este período.',
                 style: const TextStyle(fontSize: 13, color: Tokens.texto2),
@@ -86,7 +90,13 @@ class _ResumenCajasPanelState extends State<ResumenCajasPanel> {
 /// Hoy, semana, mes o todas, en una sola pieza: la opción elegida se
 /// levanta como una tarjetita blanca sobre el fondo.
 class _Periodos extends StatelessWidget {
-  const _Periodos({required this.elegido, required this.onElegir});
+  const _Periodos({
+    required this.periodos,
+    required this.elegido,
+    required this.onElegir,
+  });
+
+  final List<PeriodoCajas> periodos;
 
   final PeriodoCajas elegido;
   final ValueChanged<PeriodoCajas> onElegir;
@@ -103,7 +113,7 @@ class _Periodos extends StatelessWidget {
       ),
       child: Row(
         children: [
-          for (final p in PeriodoCajas.values)
+          for (final p in periodos)
             Expanded(
               child: Semantics(
                 button: true,

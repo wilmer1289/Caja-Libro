@@ -72,7 +72,12 @@ void main() {
         expect(filas.first.cantidad, Cantidad.de(10));
         expect(filas.first.costoTotal, 2500);
         expect(filas.last.valida, isFalse);
-        expect(filas.last.errores.any((e) => e.contains('Tabla 6')), isTrue);
+        expect(
+          filas.last.errores.any(
+            (e) => e.contains('código o un nombre de unidad'),
+          ),
+          isTrue,
+        );
       },
     );
 

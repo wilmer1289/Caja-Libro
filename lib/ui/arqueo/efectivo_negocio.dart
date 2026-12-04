@@ -195,9 +195,12 @@ class _EfectivoNegocioTarjeta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final efectivo = context.watch<EstadoCaja>().efectivoNegocio;
+    final estado = context.watch<EstadoCaja>();
+    final efectivo = estado.efectivoNegocio;
     if (efectivo == null) return const SizedBox.shrink();
     final fondo = efectivo.fondo;
+    final contadoPor = estado.nombreDe(fondo.usuario);
+    final corregidoPor = estado.nombreDe(fondo.corregidoPor);
     final caja = efectivo.caja;
 
     final dondeCaja = caja == null
@@ -208,7 +211,7 @@ class _EfectivoNegocioTarjeta extends StatelessWidget {
 
     final contado =
         '${_cuando(fondo.contadoEn)}'
-        '${fondo.usuario.isEmpty ? '' : ' · ${fondo.usuario}'}';
+        '${contadoPor.isEmpty ? '' : ' · $contadoPor'}';
 
     return TarjetaClara(
       child: Padding(
@@ -339,7 +342,7 @@ class _EfectivoNegocioTarjeta extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 'Corregido ${_cuando(fondo.corregidoEn!)}'
-                '${fondo.corregidoPor.isEmpty ? '' : ' por ${fondo.corregidoPor}'}',
+                '${corregidoPor.isEmpty ? '' : ' por $corregidoPor'}',
                 style: const TextStyle(
                   fontSize: 12,
                   fontStyle: FontStyle.italic,
@@ -347,18 +350,21 @@ class _EfectivoNegocioTarjeta extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => _CorregirFondo.abrir(context, fondo, usuario),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+            if (estado.permisos.cuentaFondo) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () =>
+                      _CorregirFondo.abrir(context, fondo, usuario),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  label: const Text('Corregir conteo'),
                 ),
-                icon: const Icon(Icons.edit_outlined, size: 17),
-                label: const Text('Corregir conteo'),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -444,6 +450,28 @@ class _LineaReparto extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// El cajero no cuenta el efectivo del negocio: lo hace el administrador
+/// antes de la primera caja. Mientras tanto, se le dice por qué no puede
+/// abrir la suya.
+class _EsperaFondo extends StatelessWidget {
+  const _EsperaFondo({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const TarjetaClara(
+      child: Padding(
+        padding: EdgeInsets.all(18),
+        child: _Nota(
+          icono: Icons.savings_outlined,
+          texto:
+              'Antes de la primera caja, el administrador cuenta el efectivo '
+              'del negocio. Cuando lo haga, aquí abres tu caja.',
+        ),
       ),
     );
   }

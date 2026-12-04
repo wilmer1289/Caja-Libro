@@ -44,6 +44,9 @@ dependencies:
   intl: ^0.20.3
   fl_chart: ^1.2.0
   uuid: ^4.6.0
+  # Para la huella de las contraseñas (PBKDF2 con SHA-256). Ya venía por
+  # otros paquetes; se nombra porque la app lo usa directo.
+  crypto: ^3.0.7
   pdf: ^3.13.1
   printing: ^5.15.1
   image_picker: ^1.2.4

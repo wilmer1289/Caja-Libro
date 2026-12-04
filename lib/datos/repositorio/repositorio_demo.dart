@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../../dominio/almacen.dart';
+import '../../dominio/boleta_dia.dart';
 import '../../dominio/categoria.dart';
 import '../../dominio/cierre_mes.dart';
 import '../../dominio/efectivo.dart';
@@ -12,6 +13,8 @@ import '../../dominio/mercaderia.dart';
 import '../../dominio/movimiento.dart';
 import '../../dominio/negocio.dart';
 import '../../dominio/reglas_mercaderia.dart';
+import '../../dominio/tablas_sunat.dart';
+import '../../dominio/usuario.dart';
 import 'repositorio_movimientos.dart';
 
 /// La versión de "Mi Caja" que corre en la web (§2.4 dice que las pantallas
@@ -42,6 +45,33 @@ class RepositorioDemo extends RepositorioMovimientos {
   final List<Mercaderia> _mercaderias = [];
   final List<LineaAlmacen> _lineas = [];
   final List<CierreMes> _cierres = [];
+  final List<BoletaDia> _boletasDia = [];
+
+  /// Arranca con la cuenta de fábrica, la misma de la app instalada: es la
+  /// que se publica para entrar a la demo.
+  final List<Usuario> _usuarios = [Usuario.deFabrica(DateTime.now())];
+
+  // --- Usuarios ---
+
+  @override
+  Future<List<Usuario>> leerUsuarios() async => List.of(_usuarios);
+
+  @override
+  Future<void> insertarUsuario(Usuario usuario) async {
+    // La misma barrera que el índice único de SQLite.
+    if (_usuarios.any((u) => u.usuario == usuario.usuario)) {
+      throw ArgumentError(
+        'Ya hay alguien con el usuario «${usuario.usuario}».',
+      );
+    }
+    _usuarios.add(usuario);
+  }
+
+  @override
+  Future<void> actualizarUsuario(Usuario usuario) async {
+    final i = _usuarios.indexWhere((u) => u.id == usuario.id);
+    if (i >= 0) _usuarios[i] = usuario;
+  }
 
   // --- Productos ---
 
@@ -238,20 +268,55 @@ class RepositorioDemo extends RepositorioMovimientos {
       ) +
       1;
 
-  /// Igual que en SQLite: cuenta también lo borrado y lo anulado.
-  int _siguienteComprobante(String tipoDoc, String serie) =>
-      _movimientos
-          .where(
-            (m) =>
-                m.tipo == Tipo.entro &&
-                m.docTipo == tipoDoc &&
-                m.docSerie == serie,
-          )
-          .fold(0, (t, m) {
-            final n = int.tryParse(m.docNumero ?? '') ?? 0;
-            return n > t ? n : t;
-          }) +
-      1;
+  /// Igual que en SQLite: cuenta también lo borrado y lo anulado, y las
+  /// boletas del día van en la misma serie que las de cada venta.
+  int _siguienteComprobante(String tipoDoc, String serie) {
+    var tope = _movimientos
+        .where(
+          (m) =>
+              m.tipo == Tipo.entro &&
+              m.docTipo == tipoDoc &&
+              m.docSerie == serie,
+        )
+        .fold(0, (t, m) {
+          final n = int.tryParse(m.docNumero ?? '') ?? 0;
+          return n > t ? n : t;
+        });
+    if (tipoDoc == TablasSunat.boleta) {
+      for (final b in _boletasDia) {
+        if (b.serie == serie && b.numero > tope) tope = b.numero;
+      }
+    }
+    return tope + 1;
+  }
+
+  // --- Boletas del día ---
+
+  @override
+  Future<List<BoletaDia>> leerBoletasDia() async =>
+      List.of(_boletasDia)..sort((a, b) {
+        final fecha = a.fecha.compareTo(b.fecha);
+        return fecha != 0 ? fecha : a.numero.compareTo(b.numero);
+      });
+
+  @override
+  Future<BoletaDia> guardarBoletaDia(
+    String serie,
+    BoletaDia Function(int numero, List<BoletaDia> existentes) construir,
+  ) async {
+    final boleta = construir(
+      _siguienteComprobante(TablasSunat.boleta, serie),
+      List.of(_boletasDia),
+    );
+    // La misma barrera que la llave única de SQLite.
+    if (_boletasDia.any(
+      (b) => b.serie == boleta.serie && b.numero == boleta.numero,
+    )) {
+      throw ArgumentError('Ya hay una boleta del día con ese número.');
+    }
+    _boletasDia.add(boleta);
+    return boleta;
+  }
 
   @override
   Future<Movimiento> guardarNuevo(MovimientoPorGuardar listo) async {

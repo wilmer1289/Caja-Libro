@@ -150,6 +150,7 @@ class EntidadesBancarias {
     MedioPago.tarjetaCredito => 'Pago con tarjeta de crédito',
     MedioPago.cheque => 'Cheque',
     MedioPago.otro => 'Otro medio',
+    MedioPago.fiado => 'Fiado',
   };
 }
 

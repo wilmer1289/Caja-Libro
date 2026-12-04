@@ -309,7 +309,7 @@ void main() {
         expect(avance.last, (3, 3));
         expect(guardados.map((p) => p.codigo), ['P003', 'P002', 'P004']);
         final porNombre = {for (final p in estado.productos) p.nombre: p};
-        expect(porNombre['Arroz']!.precioSugerido, 2200);
+        expect(porNombre['Arroz']!.precioVenta, 2200);
         expect(porNombre['Azúcar']!.unidad, '01');
         expect(estado.stockDe(porNombre['Arroz']!.id), 24000);
         expect(estado.kardex.saldo(porNombre['Arroz']!.id).costo, 44400);
