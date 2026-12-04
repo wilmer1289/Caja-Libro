@@ -119,6 +119,12 @@ class BaseDatos {
       // v13 agrega los usuarios. Quien ya usaba la app sigue entrando con
       // la cuenta de siempre, que pasa a ser el administrador.
       if (desde < 13) await _crearUsuarios(db);
+      // v14 sólo agrega columnas: el logo y la copia de las contraseñas.
+      if (desde < 14) {
+        for (final (tabla, columna, definicion) in Esquema.columnasV14) {
+          await _agregarSiFalta(db, tabla, columna, definicion);
+        }
+      }
     },
   );
 

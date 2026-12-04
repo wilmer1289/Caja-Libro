@@ -8,8 +8,9 @@ import '../../estado/estado_caja.dart';
 import 'clave_dialogo.dart';
 
 /// Quiénes entran a la app y qué puede hacer cada uno. Sólo la abre el
-/// administrador: crea usuarios, les cambia el rol, los desactiva y les pone
-/// una contraseña nueva cuando la olvidan.
+/// administrador: crea usuarios, les cambia el rol, los desactiva, les pone
+/// una contraseña nueva cuando la olvidan y ve las que les puso. Nadie
+/// cambia la suya: la pone quien crea al usuario.
 class UsuariosVentana extends StatefulWidget {
   const UsuariosVentana({super.key});
 
@@ -220,21 +221,24 @@ class _Lista extends StatelessWidget {
                   color: Tokens.entro,
                   fondo: Tokens.entroSuave,
                 ),
+              // Nadie cambia la suya: la cuenta de fábrica se deja atrás
+              // creando al administrador del negocio, que la desactiva.
               for (final u in deFabrica)
                 _Nota(
-                  texto:
-                      '«${u.usuario}» todavía entra con la contraseña de '
-                      'fábrica (usuario123), que conoce cualquiera que haya '
-                      'visto la demo. Cámbiala por una tuya.',
+                  texto: u.id == sesion?.id
+                      ? 'Entras con la cuenta de fábrica: su contraseña '
+                            '(usuario123) la conoce cualquiera que vio la '
+                            'demo. Antes de usar la app en un negocio, crea '
+                            'al administrador con su propia contraseña; '
+                            'después entra con él y desactiva esta cuenta.'
+                      : '«${u.usuario}» es la cuenta de fábrica: su '
+                            'contraseña (usuario123) la conoce cualquiera que '
+                            'vio la demo. Desactívala o ponle otra.',
                   icono: Icons.warning_amber_rounded,
                   color: Tokens.marcaOscura,
                   fondo: Tokens.marcaSuave,
-                  accion: u.id == sesion?.id
-                      ? 'Cambiarla ahora'
-                      : 'Ponerle otra',
-                  onAccion: u.id == sesion?.id
-                      ? () => ClaveDialogo.abrir(context)
-                      : () => onAbrir(u),
+                  accion: u.id == sesion?.id ? null : 'Abrir la cuenta',
+                  onAccion: u.id == sesion?.id ? null : () => onAbrir(u),
                 ),
               for (final u in usuarios)
                 _FilaUsuario(
@@ -357,12 +361,6 @@ class _FilaUsuario extends StatelessWidget {
                 texto: 'Desactivado',
                 color: Tokens.salio,
                 fondo: Tokens.salioSuave,
-              )
-            else if (u.cambiarClave)
-              const _Pastilla(
-                texto: 'Falta que elija su contraseña',
-                color: Tokens.fiado,
-                fondo: Tokens.fiadoSuave,
               ),
             const SizedBox(width: 4),
             const Icon(Icons.chevron_right_rounded, color: Tokens.texto2),
@@ -506,6 +504,12 @@ class _FormularioState extends State<_Formulario> {
   String? _error;
   String? _nota;
 
+  /// La contraseña a la vista, después de confirmar la propia.
+  String? _claveVista;
+
+  /// Por qué no se puede ver la contraseña.
+  String? _avisoClave;
+
   bool get _nuevo => widget.usuario == null;
 
   @override
@@ -550,7 +554,7 @@ class _FormularioState extends State<_Formulario> {
         );
         widget.onListo(
           'Listo: ${u.nombre} entra con «${u.usuario}» y la contraseña que '
-          'le diste. La primera vez elige la suya.',
+          'le pusiste.',
         );
       } else {
         final u = await estado.cambiarUsuario(
@@ -580,14 +584,51 @@ class _FormularioState extends State<_Formulario> {
       if (mounted) {
         setState(() {
           _error = null;
+          _claveVista = null;
+          _avisoClave = null;
           _nota =
-              'Listo: ${u.nombre} entra con la contraseña nueva, y la '
-              'primera vez elige la suya.';
+              'Listo: ${u.nombre} entra desde ahora con la contraseña '
+              'nueva.';
         });
       }
     } on ArgumentError catch (e) {
       if (mounted) setState(() => _error = '${e.message}');
     }
+  }
+
+  /// La contraseña que le puso quien entró, después de confirmar la suya.
+  /// Leerla busca al usuario de nuevo: si le pusieron otra mientras tanto,
+  /// sale la nueva.
+  Future<void> _verClave(Usuario u) async {
+    final estado = context.read<EstadoCaja>();
+    final actual = estado.usuarios.firstWhere(
+      (x) => x.id == u.id,
+      orElse: () => u,
+    );
+    final motivo = estado.porQueNoSeVe(actual);
+    if (motivo != null) {
+      setState(() {
+        _nota = null;
+        _avisoClave = motivo;
+      });
+      return;
+    }
+    if (!estado.identidadConfirmada &&
+        !await ConfirmarIdentidad.abrir(context)) {
+      return;
+    }
+    if (!mounted) return;
+    final clave = estado.claveDe(actual);
+    setState(() {
+      _nota = null;
+      _claveVista = clave;
+      // Sólo llega acá quien la puso (lo filtra porQueNoSeVe): si no se
+      // lee, es que a él le pusieron otra contraseña después.
+      _avisoClave = clave == null
+          ? 'No se pudo leer: tu contraseña cambió después de que la '
+                'pusiste. Si hace falta, ponle una nueva.'
+          : null;
+    });
   }
 
   @override
@@ -640,8 +681,10 @@ class _FormularioState extends State<_Formulario> {
                   const SizedBox(height: 14),
                   CampoClave(
                     controller: _clave,
-                    etiqueta: 'Contraseña para la primera vez',
-                    ayuda: 'Se la das tú. Al entrar, elige la suya.',
+                    etiqueta: 'Contraseña',
+                    ayuda:
+                        'La pones tú y se la das. Nadie cambia la suya: si '
+                        'la olvida, le pones otra.',
                     error: _errorClave,
                     onChanged: (_) => setState(() {}),
                   ),
@@ -721,20 +764,66 @@ class _FormularioState extends State<_Formulario> {
                         : (v) => setState(() => _activo = v),
                   ),
                   const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: esSesion
-                          ? () => ClaveDialogo.abrir(context)
-                          : () => _ponerClaveNueva(u),
-                      icon: const Icon(Icons.key_outlined, size: 18),
-                      label: Text(
-                        esSesion
-                            ? 'Cambiar mi contraseña'
-                            : 'Ponerle una contraseña nueva',
+                  if (esSesion)
+                    const Text(
+                      'Tu contraseña no la cambias tú. Si la olvidas, pídele '
+                      'a quien te la dio que te ponga una nueva.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: Tokens.texto2,
                       ),
+                    )
+                  else ...[
+                    if (_claveVista != null) ...[
+                      _Dato(
+                        etiqueta: 'Contraseña',
+                        valor: _claveVista!,
+                        nota: 'Sólo tú la ves; se oculta al cerrar.',
+                        seleccionable: true,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (estado.sesion != null)
+                          OutlinedButton.icon(
+                            onPressed: _claveVista != null
+                                ? () => setState(() => _claveVista = null)
+                                : () => _verClave(u),
+                            icon: Icon(
+                              _claveVista != null
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _claveVista != null
+                                  ? 'Ocultar contraseña'
+                                  : 'Ver contraseña',
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: () => _ponerClaveNueva(u),
+                          icon: const Icon(Icons.key_outlined, size: 18),
+                          label: const Text('Ponerle una contraseña nueva'),
+                        ),
+                      ],
                     ),
-                  ),
+                    if (_avisoClave != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _avisoClave!,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: Tokens.marcaOscura,
+                        ),
+                      ),
+                    ],
+                  ],
                   if (_nota != null) ...[
                     const SizedBox(height: 10),
                     Text(
@@ -807,11 +896,19 @@ class _Etiqueta extends StatelessWidget {
 }
 
 class _Dato extends StatelessWidget {
-  const _Dato({required this.etiqueta, required this.valor, this.nota});
+  const _Dato({
+    required this.etiqueta,
+    required this.valor,
+    this.nota,
+    this.seleccionable = false,
+  });
 
   final String etiqueta;
   final String valor;
   final String? nota;
+
+  /// Que se pueda copiar, para mandarlo por mensaje.
+  final bool seleccionable;
 
   @override
   Widget build(BuildContext context) {
@@ -829,14 +926,10 @@ class _Dato extends StatelessWidget {
             style: const TextStyle(fontSize: 12, color: Tokens.texto2),
           ),
           const SizedBox(height: 2),
-          Text(
-            valor,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Tokens.texto,
-            ),
-          ),
+          if (seleccionable)
+            SelectableText(valor, style: _estiloValor)
+          else
+            Text(valor, style: _estiloValor),
           if (nota != null) ...[
             const SizedBox(height: 2),
             Text(
@@ -849,6 +942,12 @@ class _Dato extends StatelessWidget {
     );
   }
 }
+
+const _estiloValor = TextStyle(
+  fontSize: 15,
+  fontWeight: FontWeight.w700,
+  color: Tokens.texto,
+);
 
 /// Un rol para elegir: su ícono, su nombre y qué puede hacer.
 class _OpcionRol extends StatelessWidget {
@@ -943,6 +1042,7 @@ class _OpcionRol extends StatelessWidget {
 }
 
 /// La contraseña nueva que el administrador le pone a quien olvidó la suya.
+/// Desde ya es la suya: nadie la cambia al entrar.
 class _NuevaClaveDialogo extends StatefulWidget {
   const _NuevaClaveDialogo({required this.nombre});
 
@@ -989,7 +1089,8 @@ class _NuevaClaveDialogoState extends State<_NuevaClaveDialogo> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Para ${widget.nombre}. Se la das tú; al entrar, elige la suya.',
+              'Para ${widget.nombre}. Se la das tú: desde ahora entra con '
+              'esta.',
               style: const TextStyle(
                 fontSize: 13,
                 height: 1.4,
@@ -999,7 +1100,7 @@ class _NuevaClaveDialogoState extends State<_NuevaClaveDialogo> {
             const SizedBox(height: 14),
             CampoClave(
               controller: _clave,
-              etiqueta: 'Contraseña para la próxima vez',
+              etiqueta: 'Contraseña nueva',
               autofocus: true,
               error: _intento ? Clave.problema(_clave.text) : null,
               onChanged: (_) => setState(() {}),

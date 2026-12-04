@@ -349,7 +349,7 @@ class _ServicioDialogoState extends State<ServicioDialogo> {
       icono: Icons.handyman_outlined,
       color: Tokens.entro,
       titulo: editando ? 'Cambiar el servicio' : 'Agregar un servicio',
-      bajada: 'No sale del almacén y va en la misma boleta',
+      bajada: 'No sale del almacén y va en la misma nota de venta',
       acciones: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),

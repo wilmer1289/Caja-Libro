@@ -4,9 +4,12 @@ import 'package:provider/provider.dart';
 
 import '../../core/formato.dart';
 import '../../core/tema.dart';
+import '../../datos/local/selector_logo.dart';
+import '../../dominio/documento.dart';
 import '../../dominio/importe.dart';
 import '../../estado/estado_caja.dart';
 import '../widgets/enfoque.dart';
+import 'logo_negocio.dart';
 
 /// Los datos del negocio: lo que el Excel tiene en su hoja DATOS.
 ///
@@ -110,6 +113,11 @@ class _NegocioPaginaState extends State<NegocioPagina> {
 
   /// Muestra «Venta de exportación» al cobrar.
   late bool _vendeAlExterior;
+
+  /// El logo como quedará al guardar. Null: sin logo, con las iniciales.
+  Uint8List? _logo;
+  bool _preparandoLogo = false;
+  String? _errorLogo;
   bool _intentoGuardar = false;
   bool _guardando = false;
 
@@ -133,6 +141,7 @@ class _NegocioPaginaState extends State<NegocioPagina> {
     final hoy = DateTime.now();
     _inicioPeriodo = n.inicioPeriodo ?? DateTime(hoy.year, hoy.month);
     _vendeAlExterior = n.vendeAlExterior;
+    _logo = n.logo;
   }
 
   @override
@@ -212,6 +221,37 @@ class _NegocioPaginaState extends State<NegocioPagina> {
     setState(() => _inicioPeriodo = DateTime(elegida.year, elegida.month));
   }
 
+  /// Elige una imagen y la deja lista: achicada y en PNG. Se guarda con
+  /// los demás datos.
+  Future<void> _elegirLogo() async {
+    setState(() => _errorLogo = null);
+    try {
+      final elegido = await SelectorLogo.instancia.elegir();
+      if (elegido == null || !mounted) return;
+      setState(() => _preparandoLogo = true);
+      final listo = await LogoNegocio.preparar(elegido);
+      if (!mounted) return;
+      setState(() {
+        _logo = listo;
+        _preparandoLogo = false;
+      });
+    } on FormatException catch (e) {
+      if (mounted) {
+        setState(() {
+          _preparandoLogo = false;
+          _errorLogo = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _preparandoLogo = false;
+          _errorLogo = 'No se pudo abrir la imagen. $e';
+        });
+      }
+    }
+  }
+
   Future<void> _guardar() async {
     if (_guardando) return;
     setState(() {
@@ -249,6 +289,8 @@ class _NegocioPaginaState extends State<NegocioPagina> {
           inicioPeriodo: _inicioPeriodo,
           tesorero: _tesorero.text.trim(),
           vendeAlExterior: _vendeAlExterior,
+          logo: _logo,
+          quitarLogo: _logo == null,
         ),
       );
       if (!mounted) return;
@@ -318,6 +360,17 @@ class _NegocioPaginaState extends State<NegocioPagina> {
               icono: Icons.storefront_outlined,
               titulo: 'Identificación',
               bajada: 'Va en el encabezado del Formato 1.1 y en cada recibo.',
+            ),
+            _CampoLogo(
+              logo: _logo,
+              razonSocial: _razon.text,
+              preparando: _preparandoLogo,
+              error: _errorLogo,
+              onElegir: _elegirLogo,
+              onQuitar: () => setState(() {
+                _logo = null;
+                _errorLogo = null;
+              }),
             ),
             _Campo(
               etiqueta: 'Nombre o razón social',
@@ -465,20 +518,42 @@ class _NegocioPaginaState extends State<NegocioPagina> {
                 borderRadius: BorderRadius.circular(Tokens.radio),
                 border: Border.all(color: Tokens.borde),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Expanded(
-                    child: Text(
-                      'Método de valuación',
-                      style: TextStyle(fontSize: 13, color: Tokens.texto2),
-                    ),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Método de valuación',
+                          style: TextStyle(fontSize: 13, color: Tokens.texto2),
+                        ),
+                      ),
+                      Text(
+                        metodoValuacion,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Tokens.texto,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    metodoValuacion,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: Tokens.texto,
+                  const SizedBox(height: 10),
+                  const Divider(height: 1),
+                  const SizedBox(height: 10),
+                  // Wilmer pidió explicarlo aquí mismo (2026-12-03), con
+                  // un ejemplo de números redondos.
+                  const Text(
+                    'Cada vez que compras, la app junta lo que ya tenías '
+                    'con lo nuevo y saca un solo costo por unidad. '
+                    'Ejemplo: 10 unidades a S/ 5 más 10 a S/ 7 son 20 '
+                    'unidades a S/ 6. Si vendes 4, salen con un costo de '
+                    'S/ 24 (S/ 6 cada una).',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: Tokens.texto2,
                     ),
                   ),
                 ],
@@ -632,6 +707,153 @@ class _Cabecera extends StatelessWidget {
                 onPressed: onCerrar,
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// El logo del negocio: cómo sale hoy en los papeles (el logo o, sin él,
+/// las iniciales) y los botones para subirlo, cambiarlo o quitarlo.
+class _CampoLogo extends StatelessWidget {
+  const _CampoLogo({
+    required this.logo,
+    required this.razonSocial,
+    required this.preparando,
+    required this.error,
+    required this.onElegir,
+    required this.onQuitar,
+  });
+
+  final Uint8List? logo;
+  final String razonSocial;
+  final bool preparando;
+  final String? error;
+  final VoidCallback onElegir;
+  final VoidCallback onQuitar;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = this.logo;
+    final iniciales = EncabezadoDoc(
+      razonSocial: razonSocial,
+      documento: '',
+      titulo: '',
+      numero: '',
+    ).iniciales;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 76,
+            height: 76,
+            padding: logo == null ? null : const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: logo == null ? Tokens.cromo : Tokens.superficie,
+              borderRadius: BorderRadius.circular(14),
+              border: logo == null ? null : Border.all(color: Tokens.borde),
+            ),
+            child: preparando
+                ? const Center(
+                    child: SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.4),
+                    ),
+                  )
+                : logo != null
+                ? Image.memory(
+                    logo,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    semanticLabel: 'Logo del negocio',
+                  )
+                : Stack(
+                    children: [
+                      Center(
+                        child: Text(
+                          iniciales,
+                          style: const TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: Tokens.cromoTexto,
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 23,
+                        right: 23,
+                        bottom: 12,
+                        child: Container(
+                          height: 3.5,
+                          decoration: BoxDecoration(
+                            color: Tokens.marca,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _Etiqueta('Logo'),
+                Text(
+                  logo == null
+                      ? 'Opcional. Sin logo, tus papeles llevan las '
+                            'iniciales del negocio. Sube una imagen PNG o JPG.'
+                      : 'Sale en tus notas de venta, recibos y actas.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: Tokens.texto2,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: preparando ? null : onElegir,
+                      icon: const Icon(Icons.upload_rounded, size: 18),
+                      label: Text(logo == null ? 'Subir logo' : 'Cambiar logo'),
+                    ),
+                    if (logo != null)
+                      TextButton.icon(
+                        onPressed: preparando ? null : onQuitar,
+                        style: TextButton.styleFrom(
+                          foregroundColor: Tokens.salio,
+                        ),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('Quitar'),
+                      ),
+                  ],
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    error!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Tokens.salio,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ],
       ),

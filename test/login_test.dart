@@ -25,13 +25,19 @@ void main() {
     autenticador = AutenticadorUsuarios(repo.verificarUsuario);
   });
 
+  late String claveRecibida;
+
   Widget armar() {
     entro = false;
+    claveRecibida = '';
     return MaterialApp(
       theme: construirTema(),
       home: LoginPagina(
         autenticador: autenticador,
-        onEntrar: (_) => entro = true,
+        onEntrar: (_, clave) {
+          entro = true;
+          claveRecibida = clave;
+        },
       ),
     );
   }
@@ -107,8 +113,8 @@ void main() {
       final ok = resultado as EntradaOk;
       expect(ok.nombre, 'Rosa Quispe');
       expect(ok.cuenta?.rol, Rol.cajero);
-      // La puso el administrador: al entrar elige la suya.
-      expect(ok.cuenta?.cambiarClave, isTrue);
+      // La puso el administrador y se queda: nadie cambia la suya.
+      expect(Clave.coincide('clave-rosa', ok.cuenta!.clave), isTrue);
     });
 
     test('desactivado no entra, y se le dice por qué', () async {
@@ -238,6 +244,20 @@ void main() {
 
     await tester.pump(duracionFestejo + const Duration(milliseconds: 50));
     expect(entro, isTrue);
+    // Con la contraseña con que entró, el administrador arma su llave.
+    expect(claveRecibida, 'usuario123');
+  });
+
+  testWidgets('«Olvidé mi contraseña» dice a quién pedírsela', (tester) async {
+    await tester.pumpWidget(armar());
+    await tester.pump();
+
+    await tester.tap(find.text('Olvidé mi contraseña'));
+    await tester.pump();
+    expect(
+      find.textContaining('Pídele una contraseña nueva a quien te la dio'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('los personajes cambian de ánimo con lo que pasa', (

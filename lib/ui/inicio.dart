@@ -25,7 +25,6 @@ import 'shell/encabezado.dart';
 import 'negocio/negocio_pagina.dart';
 import 'shell/secciones.dart';
 import 'inventario/inventario_ventana.dart';
-import 'usuarios/clave_dialogo.dart';
 import 'usuarios/usuarios_ventana.dart';
 
 /// Ancho a partir del cual se usa la disposición de escritorio.
@@ -169,9 +168,6 @@ class _InicioState extends State<Inicio> {
   VoidCallback? _usuarios(Permisos p) =>
       p.administraUsuarios ? () => UsuariosVentana.abrir(context) : null;
 
-  VoidCallback? get _cambiarClave =>
-      widget.sesion == null ? null : () => ClaveDialogo.abrir(context);
-
   Future<void> _registrar(Tipo tipo) async {
     final mensajero = ScaffoldMessenger.of(context);
     final guardado = await RegistroHoja.abrir(
@@ -269,7 +265,6 @@ class _InicioState extends State<Inicio> {
               nombre: _nombre,
               rol: widget.sesion?.rol.etiqueta,
               onSalir: widget.onSalir,
-              onCambiarClave: _cambiarClave,
               compacto: MediaQuery.sizeOf(context).width < 720,
             ),
           ),
@@ -351,7 +346,6 @@ class _InicioState extends State<Inicio> {
                             onSalir: widget.onSalir,
                             onPerfil: _datosDelNegocio(permisos),
                             onUsuarios: _usuarios(permisos),
-                            onCambiarClave: _cambiarClave,
                             onInventario: onInventario,
                             alertasInventario: estado.avisosInventario,
                             estrecho: estrecho,
@@ -414,7 +408,6 @@ class _InicioState extends State<Inicio> {
               onSalir: widget.onSalir,
               onPerfil: _datosDelNegocio(permisos),
               onUsuarios: _usuarios(permisos),
-              onCambiarClave: _cambiarClave,
               compacto: true,
               onInventario: onInventario,
               alertasInventario: estado.avisosInventario,

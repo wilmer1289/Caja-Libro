@@ -39,7 +39,9 @@ class LoginPagina extends StatefulWidget {
   final Autenticador autenticador;
 
   /// Recibe quién entró: su nombre y, si es un usuario de la app, su cuenta.
-  final ValueChanged<EntradaOk> onEntrar;
+  /// Recibe también la contraseña con que entró: con ella el administrador
+  /// arma su llave para ver las contraseñas que pone.
+  final void Function(EntradaOk entrada, String clave) onEntrar;
 
   @override
   State<LoginPagina> createState() => _LoginPaginaState();
@@ -178,7 +180,7 @@ class _LoginPaginaState extends State<LoginPagina> {
         });
         await Future<void>.delayed(duracionFestejo);
         if (!mounted) return;
-        widget.onEntrar(entrada);
+        widget.onEntrar(entrada, _clave.text);
       case EntradaFallida(:final mensaje):
         HapticFeedback.mediumImpact();
         setState(() {
@@ -189,15 +191,18 @@ class _LoginPaginaState extends State<LoginPagina> {
     }
   }
 
-  /// No hay recuperación automática: la contraseña nueva la pone el
-  /// administrador, y al entrar uno elige la suya.
+  /// No hay recuperación automática ni cada uno cambia la suya: la
+  /// contraseña nueva la pone quien la dio (el administrador a sus
+  /// empleados; al administrador, quien le instaló la app).
   void _avisarOlvido() {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(
           content: Text(
-            'Pídele al administrador que te ponga una contraseña nueva.',
+            'Pídele una contraseña nueva a quien te la dio: a los empleados '
+            'se la pone el administrador; al administrador, quien le instaló '
+            'la app.',
           ),
         ),
       );

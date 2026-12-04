@@ -722,7 +722,10 @@ void main() {
     expect(find.text('S/ 20.00'), findsOneWidget);
     expect(find.text('Venta de exportación: no lleva IGV.'), findsOneWidget);
     expect(
-      find.text('Una exportación va con factura electrónica (F001).'),
+      find.text(
+        'Una exportación va con los datos del comprador (F001). Si '
+        'necesita factura, se emite aparte.',
+      ),
       findsOneWidget,
     );
 

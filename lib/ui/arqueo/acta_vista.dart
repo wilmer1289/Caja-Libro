@@ -14,11 +14,21 @@ class ActaCierre {
     final estado = context.read<EstadoCaja>();
     final movimientos = estado.movimientosDeCaja(caja);
     final direccion = estado.negocio.direccion;
+    final logo = estado.negocio.logo;
     return DocumentoDialogo.abrir(
       context,
-      hoja: Documentos.actaCierre(caja, movimientos, direccion: direccion),
-      pdf: () =>
-          ExportadorPdf.actaCierre(caja, movimientos, direccion: direccion),
+      hoja: Documentos.actaCierre(
+        caja,
+        movimientos,
+        direccion: direccion,
+        logo: logo,
+      ),
+      pdf: () => ExportadorPdf.actaCierre(
+        caja,
+        movimientos,
+        direccion: direccion,
+        logo: logo,
+      ),
       nombreArchivo: ExportadorPdf.nombreActa(caja),
       pie: 'Caja N° ${caja.numero} · acta de cierre en A4',
     );

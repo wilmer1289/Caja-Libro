@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/tema.dart';
 
-/// Qué papeles se mandan a imprimir al guardar.
+/// Qué papeles se mandan a imprimir al guardar. La venta se imprime como
+/// nota de venta mientras la app no mande nada a SUNAT.
 enum QueImprimir {
-  boleta('Boleta'),
+  boleta('Nota de venta'),
   recibo('Recibo'),
-  ambos('Boleta y recibo');
+  ambos('Nota de venta y recibo');
 
   const QueImprimir(this.etiqueta);
   final String etiqueta;

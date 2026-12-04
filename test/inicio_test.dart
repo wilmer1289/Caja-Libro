@@ -980,7 +980,7 @@ void main() {
     // Ya no se desliza para eliminar.
     expect(find.byType(Dismissible), findsNothing);
 
-    await tester.tap(find.byTooltip('Recibo, boleta y voucher').first);
+    await tester.tap(find.byTooltip('Recibo, nota de venta y voucher').first);
     await tester.pumpAndSettle();
     expect(find.text('Recibo interno'), findsOneWidget);
     expect(find.text('Emitir recibo'), findsOneWidget);

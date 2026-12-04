@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// Cómo se valúa el inventario. SUNAT no deja cambiarlo sin autorización
 /// (artículo 62 de la Ley del Impuesto a la Renta), así que se elige una vez.
 /// Por ahora la app sólo trabaja con promedio ponderado.
@@ -43,6 +45,7 @@ class Negocio {
     this.kardexDesde,
     this.vendeAlExterior = false,
     this.margenGanancia = margenPorDefecto,
+    this.logo,
   });
 
   /// "LIBERTAD SA", o el nombre de la bodega.
@@ -85,6 +88,10 @@ class Negocio {
 
   static const margenPorDefecto = 20;
 
+  /// El logo, en PNG, ya achicado al subirlo. Sale en los papeles en
+  /// lugar de las iniciales. Null mientras no se sube uno.
+  final Uint8List? logo;
+
   /// Las ganancias que se pueden elegir para la sugerencia.
   static const margenes = [10, 15, 20, 25, 30, 35, 40, 50, 60, 80, 100];
 
@@ -119,6 +126,8 @@ class Negocio {
     DateTime? kardexDesde,
     bool? vendeAlExterior,
     int? margenGanancia,
+    Uint8List? logo,
+    bool quitarLogo = false,
   }) {
     return Negocio(
       razonSocial: razonSocial ?? this.razonSocial,
@@ -134,6 +143,7 @@ class Negocio {
       kardexDesde: kardexDesde ?? this.kardexDesde,
       vendeAlExterior: vendeAlExterior ?? this.vendeAlExterior,
       margenGanancia: margenGanancia ?? this.margenGanancia,
+      logo: quitarLogo ? null : logo ?? this.logo,
     );
   }
 
@@ -152,6 +162,7 @@ class Negocio {
     'kardex_desde': kardexDesde?.millisecondsSinceEpoch,
     'vende_exterior': vendeAlExterior ? 1 : 0,
     'margen_ganancia': margenGanancia,
+    'logo': logo,
   };
 
   factory Negocio.desdeMapa(Map<String, Object?> m) => Negocio(
@@ -172,5 +183,13 @@ class Negocio {
         : DateTime.fromMillisecondsSinceEpoch(m['kardex_desde']! as int),
     vendeAlExterior: m['vende_exterior'] == 1,
     margenGanancia: (m['margen_ganancia'] as int?) ?? margenPorDefecto,
+    logo: _bytes(m['logo']),
   );
+
+  /// SQLite devuelve el BLOB como `Uint8List`; vacío es lo mismo que nada.
+  static Uint8List? _bytes(Object? valor) => switch (valor) {
+    final Uint8List b when b.isNotEmpty => b,
+    final List<int> b when b.isNotEmpty => Uint8List.fromList(b),
+    _ => null,
+  };
 }

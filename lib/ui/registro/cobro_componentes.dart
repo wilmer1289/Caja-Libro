@@ -8,12 +8,15 @@ import '../../dominio/carrito.dart';
 import '../../dominio/igv.dart';
 import 'registro_componentes.dart';
 
-/// El comprobante que se elige al cobrar. La serie y el número los pone la
-/// app al guardar: B001 para la boleta y F001 para la factura.
+/// El papel que se elige al cobrar. Mientras la app no mande nada a SUNAT,
+/// todo sale como nota de venta: «Nota con RUC» sólo pide los datos de la
+/// empresa. Por dentro siguen siendo boleta (B001) y factura (F001), que es
+/// lo que serán cuando se conecte SUNAT. La serie y el número los pone la
+/// app al guardar.
 enum ComprobanteCobro {
-  boleta('Boleta'),
-  factura('Factura'),
-  ninguno('Sin comprobante');
+  boleta('Nota de venta'),
+  factura('Nota con RUC'),
+  ninguno('Sin nota');
 
   const ComprobanteCobro(this.etiqueta);
   final String etiqueta;
@@ -213,35 +216,38 @@ class OpcionesCobro extends StatelessWidget {
     final puedeSinComprobante =
         centavos <= Boleta.topeSinComprobanteCentavos && !exportacion;
 
+    // La app todavía no manda nada a SUNAT: lo que se imprime es una nota
+    // de venta, y la boleta o factura válida se emite aparte. La de la nota
+    // simple se lee en cada venta: va corta, en una línea.
     final ayuda = exportacion
-        ? 'Una exportación va con factura electrónica (F001).'
+        ? 'Una exportación va con los datos del comprador (F001). Si '
+              'necesita factura, se emite aparte.'
         : switch (comprobante) {
             ComprobanteCobro.boleta =>
-              'Boleta de venta electrónica (B001). Si el cliente da su RUC, '
-                  'va factura.',
+              'Si el cliente da su RUC, elige «Nota con RUC».',
             ComprobanteCobro.factura =>
-              'Factura electrónica (F001): escribe el RUC y la razón social '
-                  'del cliente.',
+              'Va con el RUC y la razón social del cliente (F001). Si '
+                  'necesita factura, se emite aparte.',
             ComprobanteCobro.ninguno =>
-              'Hasta S/ 5.00 la boleta no es obligatoria si el cliente no la '
-                  'pide.',
+              'Hasta S/ 5.00, si el cliente no la pide. Va en la boleta del '
+                  'día.',
           };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const EtiquetaRegistro('Comprobante'),
+        const EtiquetaRegistro('Papel para el cliente'),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             for (final opcion in ComprobanteCobro.values)
               if (opcion == ComprobanteCobro.ninguno && !puedeSinComprobante)
-                const Tooltip(
+                Tooltip(
                   message: 'Sólo en ventas de hasta S/ 5.00',
                   child: ChoiceChip(
-                    label: Text('Sin comprobante'),
+                    label: Text(ComprobanteCobro.ninguno.etiqueta),
                     selected: false,
                     onSelected: null,
                   ),
@@ -288,7 +294,7 @@ class OpcionesCobro extends StatelessWidget {
                   subtitle: Text(
                     'No lleva IGV: se cobra '
                     '${Formato.soles(Igv.desagregar(totalConIgv).base / 100)}. '
-                    'Va con factura y a la cuenta 70111.',
+                    'Va con la serie F001 y a la cuenta 70111.',
                     style: const TextStyle(fontSize: 11.5),
                   ),
                 ),

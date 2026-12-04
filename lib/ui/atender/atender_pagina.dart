@@ -376,10 +376,10 @@ class _AtenderPaginaState extends State<AtenderPagina> {
     final cobrado = m.esFiado
         ? 'Fiado a ${m.clienteFiado} $monto'
         : 'Cobrado $monto';
-    if (m.sinComprobante) return '$cobrado · sin comprobante';
+    if (m.sinComprobante) return '$cobrado · sin nota';
     final b = Boleta(negocio: estado.negocio, movimiento: m);
     if (!b.numerado) return cobrado;
-    return '$cobrado · ${b.esFactura ? 'Factura' : 'Boleta'} ${b.numero}';
+    return '$cobrado · ${b.nombre} ${b.numero}';
   }
 
   /// «Cobrar» ya se cerró solo; aquí se cierra «Atender» y se va a la caja.

@@ -688,8 +688,10 @@ class ExportadorPdf {
     Jornada caja,
     List<Movimiento> movimientos, {
     String direccion = '',
-  }) =>
-      documento(Documentos.actaCierre(caja, movimientos, direccion: direccion));
+    Uint8List? logo,
+  }) => documento(
+    Documentos.actaCierre(caja, movimientos, direccion: direccion, logo: logo),
+  );
 
   /// Todas las cajas de un período, en A4 apaisado: son once columnas.
   static Future<Uint8List> resumenCajas(

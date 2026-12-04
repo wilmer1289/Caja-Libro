@@ -407,7 +407,7 @@ class PasoDatos extends StatelessWidget {
             hintText:
                 hintDocumento ??
                 (emiteBoleta
-                    ? 'Va impreso en el recibo y la boleta'
+                    ? 'Va impreso en el recibo y la nota de venta'
                     : 'Va impreso en el recibo'),
             errorText: errorDocumento,
           ),

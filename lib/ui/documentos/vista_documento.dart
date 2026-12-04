@@ -174,40 +174,52 @@ class _Pieza {
 
   static Widget _encabezado(EncabezadoDoc e) => Row(
     children: [
-      Container(
-        width: 60,
-        height: 60,
-        decoration: BoxDecoration(
-          color: Tokens.cromo,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Stack(
-          children: [
-            Center(
-              child: Text(
-                e.iniciales,
-                style: _estilo(
-                  21,
-                  negrita: true,
-                  color: Tokens.cromoTexto,
-                ).copyWith(letterSpacing: 0.5),
-              ),
-            ),
-            Positioned(
-              left: 18,
-              right: 18,
-              bottom: 9,
-              child: Container(
-                height: 3,
-                decoration: BoxDecoration(
-                  color: _marca,
-                  borderRadius: BorderRadius.circular(2),
+      if (e.logo case final logo?)
+        SizedBox(
+          width: 60,
+          height: 60,
+          child: Image.memory(
+            logo,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+            gaplessPlayback: true,
+          ),
+        )
+      else
+        Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+            color: Tokens.cromo,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Stack(
+            children: [
+              Center(
+                child: Text(
+                  e.iniciales,
+                  style: _estilo(
+                    21,
+                    negrita: true,
+                    color: Tokens.cromoTexto,
+                  ).copyWith(letterSpacing: 0.5),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                left: 18,
+                right: 18,
+                bottom: 9,
+                child: Container(
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: _marca,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
       const SizedBox(width: 14),
       Expanded(
         child: Column(

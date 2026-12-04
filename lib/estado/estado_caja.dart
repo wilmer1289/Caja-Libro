@@ -1,5 +1,7 @@
 // Se importa material (y no foundation) sólo por DateTimeRange, que es el
 // tipo que devuelve showDateRangePicker; evita traducir el rango en cada pantalla.
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../core/formato.dart';
@@ -174,17 +176,104 @@ class EstadoCaja extends ChangeNotifier {
 
   /// Entra alguien: desde ahora firma lo que registra y ve según su rol. No
   /// avisa a nadie: se llama antes de la primera carga, que sí avisa.
-  void iniciarSesion(Usuario cuenta) {
+  ///
+  /// Con la [clave] con que entró un administrador se arma su llave, para
+  /// guardar las contraseñas que ponga y poder verlas después.
+  ///
+  /// La misma cuenta sin clave conserva su llave: la puerta abre la sesión
+  /// con la clave y, enseguida, «Inicio» la vuelve a abrir sin ella.
+  void iniciarSesion(Usuario cuenta, {String? clave}) {
+    if (clave != null || _sesion?.id != cuenta.id) _olvidarLlave();
     _sesion = cuenta;
     usuario = cuenta.usuario;
+    if (clave != null && cuenta.rol == Rol.administrador) {
+      _llave = Llavero.llaveDe(clave, cuenta.clave);
+    }
   }
 
   /// Sale quien estaba: lo próximo que se registre ya no va a su nombre, y
   /// los filtros que dejó puestos no los hereda el que entre después.
   void cerrarSesion() {
+    _olvidarLlave();
     _sesion = null;
     usuario = '';
     limpiarFiltros();
+  }
+
+  /// La llave del administrador que entró (ver [Llavero]). Vive sólo en
+  /// memoria, mientras está adentro.
+  Uint8List? _llave;
+
+  /// Hasta cuándo vale que confirmó su contraseña para ver las demás.
+  DateTime? _confirmadoHasta;
+
+  /// Cuánto dura la confirmación: lo justo para revisar a varios sin
+  /// escribirla cada vez, y poco por si deja la app abierta y se va.
+  static const vigenciaConfirmacion = Duration(minutes: 5);
+
+  void _olvidarLlave() {
+    _llave?.fillRange(0, _llave!.length, 0);
+    _llave = null;
+    _confirmadoHasta = null;
+  }
+
+  LlaveAdministrador? get _llaveParaGuardar {
+    final cuenta = _sesion;
+    final llave = _llave;
+    return cuenta == null || llave == null
+        ? null
+        : (id: cuenta.id, llave: llave);
+  }
+
+  /// Si quien entró confirmó hace poco su contraseña.
+  bool get identidadConfirmada {
+    final hasta = _confirmadoHasta;
+    return hasta != null && DateTime.now().isBefore(hasta);
+  }
+
+  /// Antes de mostrar contraseñas, el administrador que entró escribe la
+  /// suya: si dejó la app abierta y se alejó, nadie más las ve.
+  bool confirmarIdentidad(String clave) {
+    final cuenta = _sesion;
+    if (cuenta == null || !permisos.administraUsuarios) return false;
+    if (!Clave.coincide(clave, cuenta.clave)) return false;
+    _llave ??= Llavero.llaveDe(clave, cuenta.clave);
+    _confirmadoHasta = DateTime.now().add(vigenciaConfirmacion);
+    return true;
+  }
+
+  /// Por qué no se puede ver la contraseña de [u]; null si se puede.
+  String? porQueNoSeVe(Usuario u) {
+    final cuenta = _sesion;
+    if (cuenta == null || !permisos.administraUsuarios) {
+      return 'Sólo el administrador ve las contraseñas.';
+    }
+    if (u.claveGuardada == null) {
+      return 'No se guardó para verla: se puso antes de que la app '
+          'guardara las contraseñas. Si hace falta, ponle una nueva.';
+    }
+    if (u.guardadaPor != cuenta.id) {
+      return 'La puso ${_nombrePorId(u.guardadaPor)}: sólo quien la puso '
+          'puede verla. Si hace falta, ponle una nueva.';
+    }
+    return null;
+  }
+
+  /// La contraseña que el administrador que entró le puso a [u]. Null sin
+  /// la identidad confirmada, si la puso otro o si no se puede leer.
+  String? claveDe(Usuario u) {
+    final llave = _llave;
+    final guardada = u.claveGuardada;
+    if (porQueNoSeVe(u) != null || !identidadConfirmada) return null;
+    if (llave == null || guardada == null) return null;
+    return Llavero.descifrar(llave, guardada);
+  }
+
+  String _nombrePorId(String? id) {
+    for (final u in _usuarios) {
+      if (u.id == id) return u.nombre;
+    }
+    return 'otro administrador';
   }
 
   /// Qué puede ver y hacer quien entró.
@@ -228,6 +317,7 @@ class EstadoCaja extends ChangeNotifier {
       rol: rol,
       ventana: ventana,
       creadoPor: this.usuario,
+      llave: _llaveParaGuardar,
     );
     await _recargarUsuarios();
     return nuevo;
@@ -265,31 +355,23 @@ class EstadoCaja extends ChangeNotifier {
     return cambiado;
   }
 
-  /// Una contraseña nueva para quien olvidó la suya.
+  /// Una contraseña nueva para quien olvidó la suya. Nadie se pone una a
+  /// sí mismo: la pone quien se la dio.
   Future<Usuario> restablecerClave(String id, String clave) async {
     _exigir(
       permisos.administraUsuarios,
-      'Solo el administrador restablece contraseñas.',
+      'Solo el administrador pone contraseñas.',
     );
-    final cambiado = await _repo.restablecerClave(id, clave);
-    if (_sesion?.id == id) _sesion = cambiado;
-    await _recargarUsuarios();
-    return cambiado;
-  }
-
-  /// Quien entró cambia su propia contraseña.
-  Future<Usuario> cambiarMiClave({
-    String? actual,
-    required String nueva,
-  }) async {
-    final cuenta = _sesion;
-    if (cuenta == null) throw ArgumentError('Primero entra con tu usuario.');
-    final cambiado = await _repo.cambiarClave(
-      cuenta.id,
-      actual: actual,
-      nueva: nueva,
+    if (id == _sesion?.id) {
+      throw ArgumentError(
+        'Tu contraseña no la cambias tú: pídele una nueva a quien te la dio.',
+      );
+    }
+    final cambiado = await _repo.restablecerClave(
+      id,
+      clave,
+      llave: _llaveParaGuardar,
     );
-    _sesion = cambiado;
     await _recargarUsuarios();
     return cambiado;
   }

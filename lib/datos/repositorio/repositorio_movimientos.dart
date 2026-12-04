@@ -120,7 +120,9 @@ class RepositorioMovimientos {
     return null;
   }
 
-  /// Un usuario nuevo, que al entrar por primera vez elige su contraseña.
+  /// Un usuario nuevo, con la contraseña que le pone el administrador. Es
+  /// la suya desde ya: nadie cambia la propia. Con [llave], queda también
+  /// cifrada para que ese administrador pueda verla después.
   Future<Usuario> crearUsuario({
     required String nombre,
     required String usuario,
@@ -128,6 +130,7 @@ class RepositorioMovimientos {
     required Rol rol,
     VentanaCajero ventana = VentanaCajero.hoy,
     String? creadoPor,
+    LlaveAdministrador? llave,
   }) async {
     final todos = await leerUsuarios();
     final problema =
@@ -143,8 +146,9 @@ class RepositorioMovimientos {
       clave: Clave.huella(clave),
       creadoEn: _alMilisegundo(DateTime.now()),
       ventana: ventana,
-      cambiarClave: true,
       creadoPor: _limpio(creadoPor),
+      claveGuardada: llave == null ? null : Llavero.cifrar(llave.llave, clave),
+      guardadaPor: llave?.id,
     );
     await insertarUsuario(nuevo);
     return nuevo;
@@ -177,42 +181,21 @@ class RepositorioMovimientos {
     return cambiado;
   }
 
-  /// El administrador le pone una contraseña nueva a quien olvidó la suya.
-  /// Al entrar, esa persona elige otra.
-  Future<Usuario> restablecerClave(String id, String clave) async {
+  /// El administrador le pone una contraseña nueva a quien olvidó la suya,
+  /// y desde ya entra con esa. Con [llave], queda cifrada para que él la
+  /// vea; sin ella, la copia de la anterior se borra.
+  Future<Usuario> restablecerClave(
+    String id,
+    String clave, {
+    LlaveAdministrador? llave,
+  }) async {
     final problema = Clave.problema(clave);
     if (problema != null) throw ArgumentError(problema);
     final anterior = _usuarioPorId(await leerUsuarios(), id);
-    final cambiado = anterior.copiarCon(
-      clave: Clave.huella(clave),
-      cambiarClave: true,
-    );
-    await actualizarUsuario(cambiado);
-    return cambiado;
-  }
-
-  /// Cada uno cambia la suya y para eso escribe la actual. No hace falta
-  /// cuando la puso el administrador y la persona está eligiendo la propia
-  /// al entrar: la acaba de escribir para entrar.
-  Future<Usuario> cambiarClave(
-    String id, {
-    String? actual,
-    required String nueva,
-  }) async {
-    final anterior = _usuarioPorId(await leerUsuarios(), id);
-    if (actual != null || !anterior.cambiarClave) {
-      if (actual == null || !Clave.coincide(actual, anterior.clave)) {
-        throw ArgumentError('La contraseña actual no es esa.');
-      }
-    }
-    final problema = Clave.problema(nueva);
-    if (problema != null) throw ArgumentError(problema);
-    if (Clave.coincide(nueva, anterior.clave)) {
-      throw ArgumentError('La nueva tiene que ser distinta de la que tenías.');
-    }
-    final cambiado = anterior.copiarCon(
-      clave: Clave.huella(nueva),
-      cambiarClave: false,
+    final cambiado = anterior.conClave(
+      Clave.huella(clave),
+      guardada: llave == null ? null : Llavero.cifrar(llave.llave, clave),
+      por: llave?.id,
     );
     await actualizarUsuario(cambiado);
     return cambiado;

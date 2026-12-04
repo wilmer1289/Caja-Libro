@@ -11,7 +11,6 @@ import 'login/panel_personajes.dart';
 import 'widgets/fondo_cromo.dart';
 import 'login/personajes.dart';
 import 'shell/barra_lateral.dart';
-import 'usuarios/clave_dialogo.dart';
 
 /// Decide qué se ve al abrir la app: el login o el libro de caja.
 ///
@@ -55,25 +54,17 @@ class _PuertaState extends State<Puerta> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
-  Future<void> _entrar(EntradaOk entrada) async {
-    var cuenta = entrada.cuenta;
+  /// Nadie cambia su contraseña al entrar: la que le dieron es la suya.
+  void _entrar(EntradaOk entrada, String clave) {
+    final cuenta = entrada.cuenta;
     if (cuenta != null) {
-      context.read<EstadoCaja>().iniciarSesion(cuenta);
-      // La contraseña la puso el administrador: antes de pasar, la persona
-      // elige la suya. Si no quiere, vuelve al login.
-      if (cuenta.cambiarClave) {
-        final elegida = await ClaveDialogo.abrir(context, obligatoria: true);
-        if (!mounted) return;
-        if (elegida == null) return _salir();
-        cuenta = elegida;
-      }
+      context.read<EstadoCaja>().iniciarSesion(cuenta, clave: clave);
     }
-    if (!mounted) return;
     final esEscritorio =
         MediaQuery.sizeOf(context).width >= anchoEscritorioLogin;
 
     setState(() {
-      _entrada = EntradaOk(entrada.nombre, cuenta: cuenta);
+      _entrada = entrada;
       _conTransicion = esEscritorio;
     });
 

@@ -105,17 +105,21 @@ class ItemComprobante {
   );
 }
 
-/// El comprobante de una venta o de un adelanto de cliente.
+/// El papel de una venta o de un adelanto de cliente.
 ///
-/// Desde el inventario es la **factura electrónica** (01, serie F001) si el
-/// cliente tiene RUC o es una exportación, o la **boleta de venta
-/// electrónica** (03, serie B001) en los demás casos. La app la numera sola
-/// al guardar. Todavía no se envía a SUNAT: eso llega con su API, cuando el
-/// proyecto esté terminado.
+/// Por dentro, la venta lleva el tipo de comprobante que le corresponde:
+/// factura (01, serie F001) si el cliente tiene RUC o es una exportación, y
+/// boleta (03, serie B001) en los demás casos. La app la numera sola al
+/// guardar.
+///
+/// Pero la app todavía no manda nada a SUNAT (eso llega con el PSE), así
+/// que lo que se imprime es una **nota de venta**: le sirve al cliente como
+/// constancia, pero no es comprobante de pago. Decidido con Wilmer el
+/// 2026-12-03: ponerle «boleta electrónica» a un papel que SUNAT no
+/// recibió le podía traer problemas al negocio.
 ///
 /// Las ventas de antes del inventario se emitieron como boleta de control
-/// interno, sin comprobante electrónico: esas se siguen mostrando así, con
-/// su número de siempre.
+/// interno: esas se siguen mostrando así, con su número de siempre.
 class Boleta {
   const Boleta({
     required this.negocio,
@@ -207,11 +211,9 @@ class Boleta {
       movimiento.numeroBoleta != null &&
       movimiento.numero > 0;
 
-  bool get electronica => !deControlInterno;
-
-  /// El comprobante electrónico: el guardado o, antes de guardar, el que le
-  /// tocará según el documento del cliente.
-  Comprobante get _electronico {
+  /// El comprobante que le corresponde: el guardado o, antes de guardar,
+  /// el que le tocará según el documento del cliente.
+  Comprobante get _comprobante {
     final guardado = movimiento.comprobante;
     if (guardado != null) return guardado;
     try {
@@ -227,36 +229,31 @@ class Boleta {
     }
   }
 
-  bool get esFactura => electronica && _electronico.tipo == TablasSunat.factura;
+  /// Si le corresponde factura: el cliente dio su RUC o es exportación.
+  bool get esFactura =>
+      !deControlInterno && _comprobante.tipo == TablasSunat.factura;
 
-  /// "Factura electrónica", "Boleta de venta electrónica" o "Boleta de venta".
-  String get nombre => !electronica
-      ? 'Boleta de venta'
-      : esFactura
-      ? 'Factura electrónica'
-      : 'Boleta de venta electrónica';
+  /// "Nota de venta", o "Boleta de venta" la de control interno.
+  String get nombre => deControlInterno ? 'Boleta de venta' : 'Nota de venta';
 
   /// Lo que va en el recuadro del documento.
-  String get titulo => !electronica
-      ? 'BOLETA DE VENTA'
-      : esFactura
-      ? 'FACTURA ELECTRÓNICA'
-      : 'BOLETA DE VENTA ELECTRÓNICA';
+  String get titulo => deControlInterno ? 'BOLETA DE VENTA' : 'NOTA DE VENTA';
 
-  String? get subtitulo => electronica ? null : 'DE CONTROL INTERNO';
+  String get subtitulo =>
+      deControlInterno ? 'DE CONTROL INTERNO' : 'NO ES COMPROBANTE DE PAGO';
 
   /// Si ya tiene número (se asigna al guardar).
-  bool get numerado => electronica
-      ? (movimiento.docNumero ?? '').isNotEmpty
-      : movimiento.numeroBoleta != null;
+  bool get numerado => deControlInterno
+      ? movimiento.numeroBoleta != null
+      : (movimiento.docNumero ?? '').isNotEmpty;
 
   /// "F001-00000012", con ceros como en un talonario de verdad.
   String get numero {
-    if (!electronica) {
+    if (deControlInterno) {
       return '$serie-'
           '${(movimiento.numeroBoleta ?? 0).toString().padLeft(8, '0')}';
     }
-    final doc = _electronico;
+    final doc = _comprobante;
     final correlativo = int.tryParse(doc.numero)?.toString() ?? doc.numero;
     return '${doc.serie}-${correlativo.padLeft(8, '0')}';
   }

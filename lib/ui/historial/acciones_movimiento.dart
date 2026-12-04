@@ -434,7 +434,7 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
                     titulo:
                         boleta?.nombre ??
                         (m.sinComprobante
-                            ? 'Sin comprobante'
+                            ? 'Sin nota de venta'
                             : 'Boleta de venta'),
                     detalle: boleta == null
                         ? m.sinComprobante
@@ -445,9 +445,9 @@ class _AccionesMovimientoState extends State<AccionesMovimiento> {
                                           'la boleta del día, que se emite al '
                                           'terminar el día'
                               : 'Venta anterior a las boletas: no tiene número'
-                        : boleta.electronica
-                        ? boleta.numero
-                        : '${boleta.numero} · control interno',
+                        : boleta.deControlInterno
+                        ? '${boleta.numero} · control interno'
+                        : '${boleta.numero} · no es comprobante de pago',
                     acciones: boleta == null
                         ? [
                             if (boletaDia != null)

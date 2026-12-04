@@ -268,7 +268,7 @@ void main() {
       expect(find.textContaining('ITF estimado: '), findsOneWidget);
       expect(find.textContaining('S/ 2.60 en 1 operación'), findsOneWidget);
 
-      await tocar(tester, find.byTooltip('Recibo, boleta y voucher'));
+      await tocar(tester, find.byTooltip('Recibo, nota de venta y voucher'));
       expect(find.text('Voucher del banco · sin adjuntar'), findsOneWidget);
       expect(
         find.textContaining('N° de operación: falta anotarlo'),

@@ -237,7 +237,7 @@ class _FilaDeslizable extends StatelessWidget {
       resaltar: resaltar,
       onTap: () => AccionesMovimiento.abrir(context, movimiento),
       accion: IconButton(
-        tooltip: 'Recibo, boleta y voucher',
+        tooltip: 'Recibo, nota de venta y voucher',
         icon: const Icon(Icons.more_vert_rounded, size: 20),
         onPressed: () => AccionesMovimiento.abrir(context, movimiento),
       ),

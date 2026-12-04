@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../core/formato.dart';
 import 'boleta.dart';
 import 'acta_conteo.dart';
@@ -91,7 +93,11 @@ class EncabezadoDoc extends BloqueDoc {
     this.direccion = '',
     this.subtitulo,
     this.anchoRecuadro = 182,
+    this.logo,
   });
+
+  /// El logo que subió el negocio, en PNG. Sin él van sus iniciales.
+  final Uint8List? logo;
 
   final String razonSocial;
   final String documento;
@@ -254,22 +260,23 @@ class Documentos {
     return '$enteros.$decimales';
   }
 
-  /// La factura electrónica o la boleta de venta electrónica, con sus
-  /// productos, como las del Excel. Una venta de antes del inventario sale
-  /// como la boleta de control interno que se emitió entonces.
+  /// La nota de venta, con sus productos, como las del Excel: la app todavía
+  /// no emite boletas ni facturas que SUNAT reciba. Una venta de antes del
+  /// inventario sale como la boleta de control interno que se emitió
+  /// entonces.
   static HojaDoc boleta(Boleta boleta) {
     final m = boleta.movimiento;
     final n = boleta.negocio;
     final d = boleta.desglose;
     final total = _monto(boleta.total);
-    final electronica = boleta.electronica;
+    final deAntes = boleta.deControlInterno;
 
     // Sin productos, una sola línea: un servicio o una venta de antes.
     final filas = boleta.items.isEmpty
         ? [
             [
               '1',
-              electronica ? 'ZZ' : 'UND',
+              deAntes ? 'UND' : 'ZZ',
               boleta.descripcion,
               _monto(d.base),
               '',
@@ -297,6 +304,7 @@ class Documentos {
           razonSocial: n.razonSocial,
           documento: n.documento,
           direccion: n.direccion,
+          logo: n.logo,
           titulo: boleta.titulo,
           subtitulo: boleta.subtitulo,
           numero: boleta.numerado
@@ -348,11 +356,11 @@ class Documentos {
         PieDoc(
           [
             ?boleta.nota,
-            electronica
-                ? 'Representación impresa de la '
-                      '${boleta.nombre.toLowerCase()}.   ¡Gracias por su compra!'
-                : 'Boleta de venta de control interno del negocio, emitida '
-                      'antes del inventario.   ¡Gracias por su compra!',
+            deAntes
+                ? 'Boleta de venta de control interno del negocio, emitida '
+                      'antes del inventario.   ¡Gracias por su compra!'
+                : 'Nota de venta: no es comprobante de pago.   ¡Gracias por '
+                      'su compra!',
           ].join('   '),
         ),
       ],
@@ -377,6 +385,7 @@ class Documentos {
         razonSocial: n.razonSocial,
         documento: n.documento,
         direccion: n.direccion,
+        logo: n.logo,
         titulo: recibo.esIngreso ? 'RECIBO DE INGRESO' : 'RECIBO DE EGRESO',
         subtitulo: 'DE CAJA · $ejemplar',
         numero: recibo.movimiento.numeroRecibo == null
@@ -448,6 +457,7 @@ class Documentos {
     Jornada caja,
     List<Movimiento> movimientos, {
     String direccion = '',
+    Uint8List? logo,
   }) {
     final legado = caja.inicio == InicioCaja.libro;
     final conteo = caja.conteoCierre ?? Conteo.vacio;
@@ -480,6 +490,7 @@ class Documentos {
           razonSocial: caja.negocio,
           documento: caja.documento,
           direccion: direccion,
+          logo: logo,
           titulo: 'CIERRE DE CAJA',
           subtitulo: 'ACTA DE ARQUEO',
           numero: 'CAJA N° ${caja.numero}',
@@ -591,6 +602,7 @@ class Documentos {
           razonSocial: acta.negocio.razonSocial,
           documento: acta.negocio.documento,
           direccion: acta.negocio.direccion,
+          logo: acta.negocio.logo,
           titulo: acta.anual
               ? 'ACTA DE CONTEO ANUAL DE INVENTARIO'
               : 'ACTA DE CONTEO FÍSICO',
@@ -690,6 +702,7 @@ class Documentos {
           razonSocial: negocio.razonSocial,
           documento: negocio.documento,
           direccion: negocio.direccion,
+          logo: negocio.logo,
           titulo: 'RESUMEN DE CAJAS',
           subtitulo: r.periodo.etiqueta.toUpperCase(),
           numero: rangoDe(r),

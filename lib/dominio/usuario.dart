@@ -13,7 +13,8 @@ import 'movimiento.dart';
 /// Decidido por Wilmer el 2026-12-03: el administrador crea los usuarios y
 /// es el único que anula o corrige una venta; el cajero paga gastos chicos
 /// en efectivo; el almacenero ve los costos del inventario pero no toca la
-/// caja ni cambia precios.
+/// caja ni cambia precios. Nadie cambia su propia contraseña: la pone quien
+/// crea al usuario, y el administrador puede ver las que puso.
 enum Rol {
   administrador(
     'Administrador',
@@ -86,8 +87,9 @@ class Usuario {
     required this.creadoEn,
     this.ventana = VentanaCajero.hoy,
     this.activo = true,
-    this.cambiarClave = false,
     this.creadoPor,
+    this.claveGuardada,
+    this.guardadaPor,
   });
 
   /// La cuenta que trae la app, para entrar la primera vez: «usuario» con
@@ -125,11 +127,16 @@ class Usuario {
   /// Desactivado ya no entra, pero lo que registró sigue con su nombre.
   final bool activo;
 
-  /// La contraseña la puso el administrador: al entrar, elige la suya.
-  final bool cambiarClave;
-
   final DateTime creadoEn;
   final String? creadoPor;
+
+  /// La contraseña cifrada con la llave del administrador que la puso
+  /// (ver [Llavero]), para que él pueda verla. Null si se puso antes de
+  /// que la app las guardara, o sin un administrador adentro.
+  final String? claveGuardada;
+
+  /// El id del administrador que la puso: sólo él la puede leer.
+  final String? guardadaPor;
 
   Permisos get permisos => Permisos(rol, ventana: ventana, usuario: usuario);
 
@@ -142,21 +149,37 @@ class Usuario {
   Usuario copiarCon({
     String? nombre,
     Rol? rol,
-    String? clave,
     VentanaCajero? ventana,
     bool? activo,
-    bool? cambiarClave,
   }) => Usuario(
     id: id,
     usuario: usuario,
     nombre: nombre ?? this.nombre,
     rol: rol ?? this.rol,
-    clave: clave ?? this.clave,
+    clave: clave,
     creadoEn: creadoEn,
     ventana: ventana ?? this.ventana,
     activo: activo ?? this.activo,
-    cambiarClave: cambiarClave ?? this.cambiarClave,
     creadoPor: creadoPor,
+    claveGuardada: claveGuardada,
+    guardadaPor: guardadaPor,
+  );
+
+  /// La misma persona con otra contraseña: la huella nueva y, si quien la
+  /// puso tiene llave, su copia cifrada. Sin copia, la anterior se borra:
+  /// era de la contraseña vieja.
+  Usuario conClave(String huella, {String? guardada, String? por}) => Usuario(
+    id: id,
+    usuario: usuario,
+    nombre: nombre,
+    rol: rol,
+    clave: huella,
+    creadoEn: creadoEn,
+    ventana: ventana,
+    activo: activo,
+    creadoPor: creadoPor,
+    claveGuardada: guardada,
+    guardadaPor: guardada == null ? null : por,
   );
 
   Map<String, Object?> aMapa() => {
@@ -167,9 +190,10 @@ class Usuario {
     'clave': clave,
     'ventana': ventana.name,
     'activo': activo ? 1 : 0,
-    'cambiar_clave': cambiarClave ? 1 : 0,
     'creado_en': creadoEn.millisecondsSinceEpoch,
     'creado_por': creadoPor,
+    'clave_guardada': claveGuardada,
+    'guardada_por': guardadaPor,
   };
 
   factory Usuario.desdeMapa(Map<String, Object?> m) => Usuario(
@@ -181,8 +205,9 @@ class Usuario {
     creadoEn: DateTime.fromMillisecondsSinceEpoch(m['creado_en']! as int),
     ventana: VentanaCajero.desdeTexto(m['ventana'] as String?),
     activo: (m['activo'] as int? ?? 1) == 1,
-    cambiarClave: (m['cambiar_clave'] as int? ?? 0) == 1,
     creadoPor: m['creado_por'] as String?,
+    claveGuardada: m['clave_guardada'] as String?,
+    guardadaPor: m['guardada_por'] as String?,
   );
 }
 
@@ -246,10 +271,11 @@ class ReglasUsuario {
   }
 }
 
-/// Las contraseñas no se guardan: se guarda una huella de la que no se puede
-/// volver a la contraseña (PBKDF2 con SHA-256 y una sal propia por usuario).
-/// Para revisar una contraseña se calcula su huella con la misma sal y se
-/// compara.
+/// Para entrar no se guarda la contraseña: se guarda una huella de la que no
+/// se puede volver a la contraseña (PBKDF2 con SHA-256 y una sal propia por
+/// usuario). Para revisarla se calcula su huella con la misma sal y se
+/// compara. La copia que el administrador puede ver va aparte, cifrada con
+/// su llave (ver [Llavero]).
 class Clave {
   Clave._();
 
@@ -278,37 +304,42 @@ class Clave {
   }
 
   static String huella(String clave, {List<int>? sal, int? vueltas}) {
-    final s = sal ?? _salNueva();
+    final s = sal ?? _azar(16);
     final n = vueltas ?? iteraciones;
     final derivada = pbkdf2(utf8.encode(clave), s, n, 32);
     return 'pbkdf2-sha256\$$n\$${base64.encode(s)}\$${base64.encode(derivada)}';
   }
 
-  static bool coincide(String clave, String huellaGuardada) {
-    final partes = huellaGuardada.split(r'$');
-    if (partes.length != 4 || partes[0] != 'pbkdf2-sha256') return false;
+  /// Las vueltas, la sal y lo calculado de una huella. Null si no se
+  /// entiende.
+  static ({int vueltas, List<int> sal, List<int> derivada})? partes(
+    String huella,
+  ) {
+    final partes = huella.split(r'$');
+    if (partes.length != 4 || partes[0] != 'pbkdf2-sha256') return null;
     final n = int.tryParse(partes[1]);
-    if (n == null || n < 1) return false;
-    final List<int> sal, esperada;
+    if (n == null || n < 1) return null;
     try {
-      sal = base64.decode(partes[2]);
-      esperada = base64.decode(partes[3]);
+      return (
+        vueltas: n,
+        sal: base64.decode(partes[2]),
+        derivada: base64.decode(partes[3]),
+      );
     } on FormatException {
-      return false;
+      return null;
     }
-    final calculada = pbkdf2(utf8.encode(clave), sal, n, esperada.length);
-    // Se compara todo, aunque la primera diferencia ya diga que no: así no
-    // se puede adivinar cuánto acertó alguien por lo que tarda la respuesta.
-    var distintos = 0;
-    for (var i = 0; i < esperada.length; i++) {
-      distintos |= calculada[i] ^ esperada[i];
-    }
-    return distintos == 0;
   }
 
-  static List<int> _salNueva() {
-    final azar = Random.secure();
-    return List<int>.generate(16, (_) => azar.nextInt(256));
+  static bool coincide(String clave, String huellaGuardada) {
+    final p = partes(huellaGuardada);
+    if (p == null) return false;
+    final calculada = pbkdf2(
+      utf8.encode(clave),
+      p.sal,
+      p.vueltas,
+      p.derivada.length,
+    );
+    return _mismosBytes(calculada, p.derivada);
   }
 
   /// PBKDF2 con HMAC-SHA256 (RFC 8018), `largo` bytes.
@@ -339,6 +370,123 @@ class Clave {
     }
     return Uint8List.sublistView(salida.takeBytes(), 0, largo);
   }
+}
+
+/// Bytes al azar, de los que sirven para sal y para cifrar.
+List<int> _azar(int cuantos) {
+  final azar = Random.secure();
+  return List<int>.generate(cuantos, (_) => azar.nextInt(256));
+}
+
+/// Compara todo, aunque la primera diferencia ya diga que no: así no se
+/// puede adivinar cuánto acertó alguien por lo que tarda la respuesta.
+bool _mismosBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var distintos = 0;
+  for (var i = 0; i < a.length; i++) {
+    distintos |= a[i] ^ b[i];
+  }
+  return distintos == 0;
+}
+
+/// La llave de un administrador que entró: con ella se guardan las
+/// contraseñas que pone.
+typedef LlaveAdministrador = ({String id, Uint8List llave});
+
+/// Guarda las contraseñas que pone un administrador de modo que sólo él
+/// pueda volver a leerlas (Wilmer, 2026-12-03: el administrador ve las
+/// contraseñas que puso, confirmando antes la suya).
+///
+/// La llave sale de la contraseña del administrador y no se guarda en
+/// ninguna parte: quien tenga la base pero no esa contraseña ve sólo letras
+/// revueltas. La app la arma al entrar y la olvida al salir. Si a ese
+/// administrador le ponen otra contraseña, su llave cambia y lo que guardó
+/// con la anterior ya no se lee: a esas personas se les pone una nueva.
+///
+/// Cifra con HMAC-SHA256 en modo contador y después firma lo cifrado con
+/// HMAC-SHA256, cada uno con su propia llave: si alguien cambia un solo
+/// byte, no se descifra.
+class Llavero {
+  Llavero._();
+
+  static const _version = 'v1';
+  static const _largoAzar = 16;
+  static const _largoFirma = 32;
+
+  /// La llave de un administrador: su contraseña pasada por PBKDF2 con la
+  /// sal de su huella y una etiqueta propia. Con la sal sola daría la
+  /// huella misma, que está guardada: por eso la etiqueta. Null si la
+  /// huella no se entiende.
+  static Uint8List? llaveDe(String clave, String huella) {
+    final p = Clave.partes(huella);
+    if (p == null) return null;
+    return Clave.pbkdf2(
+      utf8.encode(clave),
+      [...utf8.encode('llave:'), ...p.sal],
+      p.vueltas,
+      32,
+    );
+  }
+
+  /// "v1$" y, en base64, el azar, lo cifrado y la firma.
+  static String cifrar(List<int> llave, String texto) {
+    final azar = _azar(_largoAzar);
+    final cifrado = _mezclar(llave, azar, utf8.encode(texto));
+    final firma = _firma(llave, azar, cifrado);
+    return '$_version\$${base64.encode([...azar, ...cifrado, ...firma])}';
+  }
+
+  /// Null si no es de esta llave o si alguien lo tocó.
+  static String? descifrar(List<int> llave, String guardado) {
+    final partes = guardado.split(r'$');
+    if (partes.length != 2 || partes[0] != _version) return null;
+    final List<int> todo;
+    try {
+      todo = base64.decode(partes[1]);
+    } on FormatException {
+      return null;
+    }
+    if (todo.length < _largoAzar + _largoFirma) return null;
+    final azar = todo.sublist(0, _largoAzar);
+    final cifrado = todo.sublist(_largoAzar, todo.length - _largoFirma);
+    final firma = todo.sublist(todo.length - _largoFirma);
+    if (!_mismosBytes(_firma(llave, azar, cifrado), firma)) return null;
+    try {
+      return utf8.decode(_mezclar(llave, azar, cifrado));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Una llave para cada uso, sacada de la del administrador.
+  static List<int> _para(List<int> llave, String uso) =>
+      Hmac(sha256, llave).convert(utf8.encode(uso)).bytes;
+
+  /// XOR con la secuencia HMAC(llave de cifrar, azar ‖ contador). Cifrar
+  /// y descifrar son la misma cuenta.
+  static Uint8List _mezclar(List<int> llave, List<int> azar, List<int> datos) {
+    final hmac = Hmac(sha256, _para(llave, 'cifrar'));
+    final salida = Uint8List.fromList(datos);
+    for (var bloque = 0; bloque * 32 < salida.length; bloque++) {
+      final flujo = hmac.convert([
+        ...azar,
+        (bloque >> 24) & 0xff,
+        (bloque >> 16) & 0xff,
+        (bloque >> 8) & 0xff,
+        bloque & 0xff,
+      ]).bytes;
+      for (var i = 0; i < 32 && bloque * 32 + i < salida.length; i++) {
+        salida[bloque * 32 + i] ^= flujo[i];
+      }
+    }
+    return salida;
+  }
+
+  static List<int> _firma(List<int> llave, List<int> azar, List<int> cifrado) =>
+      Hmac(
+        sha256,
+        _para(llave, 'firmar'),
+      ).convert([...utf8.encode(_version), ...azar, ...cifrado]).bytes;
 }
 
 /// Qué puede ver y hacer quien entró. Sin sesión (antes de entrar, o en las

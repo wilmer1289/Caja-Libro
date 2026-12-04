@@ -36,7 +36,11 @@ class Esquema {
   /// v13: los usuarios, con su rol, su ventana de días y la huella de su
   ///      contraseña. Nace con la cuenta de fábrica («usuario»), la misma
   ///      con que se entraba antes, para que nadie se quede afuera.
-  static const version = 13;
+  /// v14: el logo del negocio, y la contraseña de cada usuario cifrada con
+  ///      la llave del administrador que la puso, para que él la vea.
+  ///      Nadie cambia ya su propia contraseña: `cambiar_clave` queda sin
+  ///      uso en las bases que la tenían.
+  static const version = 14;
 
   static const tablaMovimientos = 'movimientos';
   static const tablaNegocio = 'negocio';
@@ -52,21 +56,32 @@ class Esquema {
 
   /// Quienes entran a la app. `usuario` va en minúsculas y no se repite;
   /// `clave` es la huella de la contraseña, nunca la contraseña.
+  /// `clave_guardada` es la contraseña cifrada con la llave del
+  /// administrador `guardada_por`: sin su contraseña no se lee.
   static const crearUsuarios =
       '''
     CREATE TABLE IF NOT EXISTS $tablaUsuarios (
-      id            TEXT    PRIMARY KEY,
-      usuario       TEXT    NOT NULL UNIQUE,
-      nombre        TEXT    NOT NULL,
-      rol           TEXT    NOT NULL,
-      clave         TEXT    NOT NULL,
-      ventana       TEXT    NOT NULL DEFAULT 'hoy',
-      activo        INTEGER NOT NULL DEFAULT 1,
-      cambiar_clave INTEGER NOT NULL DEFAULT 0,
-      creado_en     INTEGER NOT NULL,
-      creado_por    TEXT
+      id             TEXT    PRIMARY KEY,
+      usuario        TEXT    NOT NULL UNIQUE,
+      nombre         TEXT    NOT NULL,
+      rol            TEXT    NOT NULL,
+      clave          TEXT    NOT NULL,
+      ventana        TEXT    NOT NULL DEFAULT 'hoy',
+      activo         INTEGER NOT NULL DEFAULT 1,
+      creado_en      INTEGER NOT NULL,
+      creado_por     TEXT,
+      clave_guardada TEXT,
+      guardada_por   TEXT
     )
   ''';
+
+  /// Las columnas de la v14. Las contraseñas que ya estaban quedan sin
+  /// copia: no se pueden ver hasta que el administrador ponga otra.
+  static const columnasV14 = <(String, String, String)>[
+    (tablaNegocio, 'logo', 'BLOB'),
+    (tablaUsuarios, 'clave_guardada', 'TEXT'),
+    (tablaUsuarios, 'guardada_por', 'TEXT'),
+  ];
 
   /// Los productos. `codigo` es único por su índice; la columna admite null
   /// sólo porque en la migración se agrega vacía y se llena después.
@@ -428,7 +443,8 @@ class Esquema {
       metodo_valuacion    TEXT    NOT NULL DEFAULT 'promedio',
       kardex_desde        INTEGER,
       vende_exterior      INTEGER NOT NULL DEFAULT 0,
-      margen_ganancia     INTEGER NOT NULL DEFAULT 20
+      margen_ganancia     INTEGER NOT NULL DEFAULT 20,
+      logo                BLOB
     )
   ''';
 

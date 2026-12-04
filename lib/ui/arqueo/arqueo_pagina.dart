@@ -1807,6 +1807,7 @@ class _CajaCerradaState extends State<_CajaCerrada> {
                             c,
                             estado.movimientosDeCaja(c),
                             direccion: estado.negocio.direccion,
+                            logo: estado.negocio.logo,
                           ),
                           ExportadorPdf.nombreActa(c),
                         );

@@ -146,10 +146,17 @@ class _Doc {
     ),
   );
 
+  /// El logo del negocio, entero dentro del cuadrado de las iniciales.
+  static pw.Widget _logo(Uint8List logo) => pw.SizedBox(
+    width: 60,
+    height: 60,
+    child: pw.Image(pw.MemoryImage(logo), fit: pw.BoxFit.contain),
+  );
+
   static pw.Widget encabezado(EncabezadoDoc e) => pw.Row(
     crossAxisAlignment: pw.CrossAxisAlignment.center,
     children: [
-      _monograma(e.iniciales),
+      if (e.logo case final logo?) _logo(logo) else _monograma(e.iniciales),
       pw.SizedBox(width: 14),
       pw.Expanded(
         child: pw.Column(

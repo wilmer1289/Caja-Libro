@@ -329,7 +329,7 @@ void main() {
       // El total no se escribe y la categoría no se elige: es una venta.
       expect(find.text('¿Cuánto fue?'), findsNothing);
       expect(find.text('¿En qué?'), findsNothing);
-      expect(find.widgetWithText(ChoiceChip, 'Boleta'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Nota de venta'), findsOneWidget);
 
       await cobrarConVoucher(tester);
       final venta = (await repo.listar()).single;
@@ -426,10 +426,10 @@ void main() {
       await tester.tap(find.text('Cobrar S/ 5.00'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Sin comprobante'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Sin nota'));
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Hasta S/ 5.00 la boleta no es obligatoria'),
+        find.textContaining('Hasta S/ 5.00, si el cliente no la pide'),
         findsOneWidget,
       );
       await cobrarConVoucher(tester);
@@ -438,7 +438,7 @@ void main() {
       expect(venta.sinComprobante, isTrue);
       expect(venta.numeroBoleta, isNull);
       expect(venta.comprobante, isNull);
-      expect(find.textContaining('sin comprobante'), findsOneWidget);
+      expect(find.textContaining('sin nota'), findsOneWidget);
 
       // Con S/ 5.90 ya no se puede.
       await tester.tap(find.text('Arroz Costeño'));
@@ -446,7 +446,7 @@ void main() {
       await tester.tap(find.text('Cobrar S/ 5.90'));
       await tester.pumpAndSettle();
       final chip = tester.widget<ChoiceChip>(
-        find.widgetWithText(ChoiceChip, 'Sin comprobante'),
+        find.widgetWithText(ChoiceChip, 'Sin nota'),
       );
       expect(chip.onSelected, isNull);
       expect(tester.takeException(), isNull);
@@ -461,7 +461,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('Cobrar S/ 5.90'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Factura'));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Nota con RUC'));
       await tester.pumpAndSettle();
 
       // Por Yape, quién pagó va con el voucher: ahí se piden los datos.
@@ -473,11 +473,13 @@ void main() {
       expect(find.text('RUC del cliente (obligatorio)'), findsOneWidget);
       await cobrar(tester);
       expect(
-        find.text('Para la factura escribe la razón social del cliente'),
+        find.text('Para la nota con RUC escribe la razón social del cliente'),
         findsOneWidget,
       );
       expect(
-        find.text('Para la factura escribe el RUC del cliente: 11 dígitos'),
+        find.text(
+          'Para la nota con RUC escribe el RUC del cliente: 11 dígitos',
+        ),
         findsOneWidget,
       );
       expect(await repo.listar(), isEmpty);
@@ -495,7 +497,8 @@ void main() {
       expect(venta.comprobante?.serie, 'F001');
       expect(venta.contraparte, 'Bodega Lucía SAC');
       expect(venta.documentoContraparte, '20123456789');
-      expect(find.textContaining('Factura F001'), findsOneWidget);
+      // Por dentro es factura (F001); el papel dice nota de venta.
+      expect(find.textContaining('Nota de venta F001'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await desmontar(tester);
     });
@@ -617,7 +620,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('no entra plata a la caja'), findsOneWidget);
       // La boleta va igual: se emite al entregar, aunque pague después.
-      expect(find.widgetWithText(ChoiceChip, 'Boleta'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Nota de venta'), findsOneWidget);
 
       final boton = find.text('Anotar fiado').last;
       await tester.ensureVisible(boton);

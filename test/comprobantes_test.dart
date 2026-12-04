@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -164,8 +166,9 @@ void main() {
     });
   });
 
-  group('Factura y boleta de venta electrónica', () {
-    test('con RUC sale factura; con DNI o sin documento, boleta', () async {
+  group('Nota de venta (por dentro, factura o boleta)', () {
+    test('con RUC va con serie de factura; con DNI o sin documento, de '
+        'boleta; y se imprime nota de venta', () async {
       final f = await registrar(
         centavos: 11800,
         medio: MedioPago.transferencia,
@@ -173,17 +176,19 @@ void main() {
         documento: '20304050811',
       );
       final factura = Boleta(negocio: Negocio.vacio, movimiento: f);
-      expect(factura.electronica, isTrue);
       expect(factura.esFactura, isTrue);
-      expect(factura.titulo, 'FACTURA ELECTRÓNICA');
-      expect(factura.subtitulo, isNull);
-      expect(factura.nombre, 'Factura electrónica');
       expect(factura.numero, 'F001-00000001');
       expect(factura.numerado, isTrue);
+      // La app todavía no emite para SUNAT: el papel es nota de venta.
+      expect(factura.titulo, 'NOTA DE VENTA');
+      expect(factura.subtitulo, 'NO ES COMPROBANTE DE PAGO');
+      expect(factura.nombre, 'Nota de venta');
 
       final b = await registrar(cliente: 'Ana', documento: '10203040');
       final boleta = Boleta(negocio: Negocio.vacio, movimiento: b);
-      expect(boleta.titulo, 'BOLETA DE VENTA ELECTRÓNICA');
+      expect(boleta.esFactura, isFalse);
+      expect(boleta.titulo, 'NOTA DE VENTA');
+      expect(boleta.subtitulo, 'NO ES COMPROBANTE DE PAGO');
       expect(boleta.numero, 'B001-00000001');
       expect(
         Boleta(negocio: Negocio.vacio, movimiento: await registrar()).numero,
@@ -191,8 +196,21 @@ void main() {
       );
       expect(
         ExportadorPdf.nombreBoleta(factura),
-        'Factura electrónica F001-00000001.pdf',
+        'Nota de venta F001-00000001.pdf',
       );
+
+      // En ninguna parte del papel dice «electrónica».
+      for (final hoja in [
+        Documentos.boleta(factura),
+        Documentos.boleta(boleta),
+      ]) {
+        final encabezado = hoja.bloques.whereType<EncabezadoDoc>().single;
+        expect(encabezado.titulo, 'NOTA DE VENTA');
+        expect(encabezado.subtitulo, 'NO ES COMPROBANTE DE PAGO');
+        final pie = hoja.bloques.whereType<PieDoc>().single.texto;
+        expect(pie, contains('Nota de venta: no es comprobante de pago.'));
+        expect(pie.toLowerCase(), isNot(contains('electrónic')));
+      }
     });
 
     test('antes de guardar dice cuál le tocará; una venta de antes del '
@@ -226,7 +244,8 @@ void main() {
         movimiento: venta(documento: '20304050811'),
       );
       expect(previa.numerado, isFalse);
-      expect(previa.titulo, 'FACTURA ELECTRÓNICA');
+      expect(previa.esFactura, isTrue);
+      expect(previa.titulo, 'NOTA DE VENTA');
       final hoja = Documentos.boleta(previa);
       final encabezado = hoja.bloques.whereType<EncabezadoDoc>().single;
       expect(encabezado.numero, 'F001 · N° al guardar');
@@ -338,7 +357,7 @@ void main() {
         ));
         expect(
           hoja.bloques.whereType<PieDoc>().single.texto,
-          contains('Representación impresa de la factura electrónica'),
+          contains('Nota de venta: no es comprobante de pago.'),
         );
         final pdf = await ExportadorPdf.boleta(boleta);
         expect(ascii.decode(pdf.sublist(0, 5)), '%PDF-');
@@ -445,6 +464,44 @@ void main() {
         );
       },
     );
+
+    test('con logo, los papeles lo llevan en vez de las iniciales', () async {
+      final logo = await _pngDePrueba(240, 120);
+      final m = await registrar(conRecibo: true, centavos: 1180);
+      final negocio = Negocio(
+        razonSocial: 'LIBERTAD SA',
+        documento: '11902816511',
+        logo: logo,
+      );
+      final boleta = Boleta(negocio: negocio, movimiento: m);
+      final encabezado = Documentos.boleta(boleta).bloques
+          .whereType<EncabezadoDoc>()
+          .single;
+      expect(encabezado.logo, logo);
+
+      final sinLogo = await ExportadorPdf.boleta(
+        Boleta(negocio: negocio.copiarCon(quitarLogo: true), movimiento: m),
+      );
+      final conLogo = await ExportadorPdf.boleta(boleta);
+      expect(ascii.decode(conLogo.sublist(0, 5)), '%PDF-');
+      // La imagen va dentro del PDF.
+      expect(latin1.decode(conLogo), contains(_imagenEnPdf));
+      expect(latin1.decode(sinLogo), isNot(contains(_imagenEnPdf)));
+      expect(
+        (await ExportadorPdf.recibo(Recibo(negocio: negocio, movimiento: m)))
+            .length,
+        greaterThan(1000),
+      );
+      final caja = cajaAbierta(DateTime(2026, 9, 26, 8)).cerrar(
+        cerradaEn: DateTime(2026, 9, 26, 20),
+        movimientos: [m],
+        conteo: const Conteo({1000: 2}),
+      );
+      expect(
+        latin1.decode(await ExportadorPdf.actaCierre(caja, [m], logo: logo)),
+        contains(_imagenEnPdf),
+      );
+    });
   });
 
   group('Caja del día', () {
@@ -1022,6 +1079,22 @@ void main() {
       await carpeta.delete(recursive: true);
     }
   });
+}
+
+/// Cómo se ve una imagen dentro del PDF (los diccionarios no se comprimen).
+final _imagenEnPdf = RegExp(r'/Subtype\s*/Image');
+
+/// Un PNG de verdad, de un color, como el que deja «Subir logo».
+Future<Uint8List> _pngDePrueba(int ancho, int alto) async {
+  final grabadora = ui.PictureRecorder();
+  ui.Canvas(grabadora).drawRect(
+    ui.Rect.fromLTWH(0, 0, ancho.toDouble(), alto.toDouble()),
+    ui.Paint()..color = const ui.Color(0xFFE8590C),
+  );
+  final imagen = await grabadora.endRecording().toImage(ancho, alto);
+  final datos = await imagen.toByteData(format: ui.ImageByteFormat.png);
+  imagen.dispose();
+  return datos!.buffer.asUint8List();
 }
 
 /// Una caja abierta con S/ 100, sin contar billetes.

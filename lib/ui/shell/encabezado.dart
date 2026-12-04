@@ -19,7 +19,6 @@ class Encabezado extends StatelessWidget {
     this.rol,
     this.onPerfil,
     this.onUsuarios,
-    this.onCambiarClave,
     this.onInventario,
     this.alertasInventario = 0,
     this.acciones = const [],
@@ -42,9 +41,6 @@ class Encabezado extends StatelessWidget {
 
   /// Abre los usuarios. Sólo para el administrador.
   final VoidCallback? onUsuarios;
-
-  /// Cambia la propia contraseña. Null si no hay usuarios de la app.
-  final VoidCallback? onCambiarClave;
 
   /// Abre la ventana del inventario; en escritorio aparece junto al menú del negocio.
   final VoidCallback? onInventario;
@@ -156,7 +152,6 @@ class Encabezado extends StatelessWidget {
             onSalir: onSalir,
             onPerfil: onPerfil,
             onUsuarios: onUsuarios,
-            onCambiarClave: onCambiarClave,
             compacto: compacto || estrecho,
           ),
           ?alFinal,
@@ -276,7 +271,6 @@ class MenuUsuario extends StatelessWidget {
     this.rol,
     this.onPerfil,
     this.onUsuarios,
-    this.onCambiarClave,
     this.compacto = false,
   });
 
@@ -285,7 +279,6 @@ class MenuUsuario extends StatelessWidget {
   final VoidCallback onSalir;
   final VoidCallback? onPerfil;
   final VoidCallback? onUsuarios;
-  final VoidCallback? onCambiarClave;
   final bool compacto;
 
   @override
@@ -333,14 +326,7 @@ class MenuUsuario extends StatelessWidget {
             onPressed: onUsuarios,
             child: const Text('Usuarios'),
           ),
-        if (onCambiarClave != null)
-          MenuItemButton(
-            leadingIcon: const Icon(Icons.key_outlined, size: 18),
-            onPressed: onCambiarClave,
-            child: const Text('Cambiar mi contraseña'),
-          ),
-        if (onPerfil != null || onUsuarios != null || onCambiarClave != null)
-          const Divider(height: 8),
+        if (onPerfil != null || onUsuarios != null) const Divider(height: 8),
         MenuItemButton(
           leadingIcon: const Icon(Icons.logout_rounded, size: 18),
           onPressed: onSalir,

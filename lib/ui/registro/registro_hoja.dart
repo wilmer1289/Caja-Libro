@@ -732,7 +732,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
       return 'Para fiar escribe a quién: es la cuenta de lo que te debe';
     }
     if (_pideFactura && _contraparte.text.trim().isEmpty) {
-      return 'Para la factura escribe la razón social del cliente';
+      return 'Para la nota con RUC escribe la razón social del cliente';
     }
     if (!_exigeCliente) return null;
     if (_contraparte.text.trim().isEmpty) {
@@ -745,7 +745,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
     if (!_intentoCliente) return null;
     final doc = _documento.text.trim();
     if (_pideFactura && !RegExp(r'^\d{11}$').hasMatch(doc)) {
-      return 'Para la factura escribe el RUC del cliente: 11 dígitos';
+      return 'Para la nota con RUC escribe el RUC del cliente: 11 dígitos';
     }
     if (doc.isEmpty) {
       return _exigeCliente
@@ -763,7 +763,7 @@ class _RegistroHojaState extends State<RegistroHoja> {
         !_ventaExportacion &&
         _comprobanteCobro == ComprobanteCobro.boleta &&
         RegExp(r'^\d{11}$').hasMatch(doc)) {
-      return 'Con RUC corresponde factura: elige «Factura» arriba';
+      return 'Es un RUC: elige «Nota con RUC» arriba';
     }
     return null;
   }
@@ -1562,10 +1562,10 @@ class _RegistroHojaState extends State<RegistroHoja> {
       hintDocumento: !_enCobro
           ? null
           : _pideFactura
-          ? 'Va impreso en la factura'
+          ? 'Va impreso en la nota de venta, con su RUC'
           : _sinComprobante
           ? 'Queda en su cuenta de fiado'
-          : 'Va impreso en la boleta',
+          : 'Va impreso en la nota de venta',
       debajoDeCategoria: _cobroDeFiado && !_enCobro
           ? SelectorDeudor(
               cuentas: estado.cuentasFiado,

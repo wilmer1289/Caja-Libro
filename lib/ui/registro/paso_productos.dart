@@ -198,7 +198,7 @@ class PasoProductos extends StatelessWidget {
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
             subtitle: const Text(
-              'No lleva IGV. Se registra en la cuenta 70111 y se numera como factura F001.',
+              'No lleva IGV. Se registra en la cuenta 70111 y va con la serie F001.',
               style: TextStyle(fontSize: 11.5),
             ),
           ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -126,13 +127,69 @@ void main() {
       final fabrica = Usuario.deFabrica(DateTime(2026, 12));
       expect(fabrica.usuario, 'usuario');
       expect(fabrica.rol, Rol.administrador);
-      expect(fabrica.cambiarClave, isFalse);
+      // Nadie le puso la suya: no hay copia que ver.
+      expect(fabrica.claveGuardada, isNull);
     });
 
     test('pide al menos 6 caracteres y no sólo espacios', () {
       expect(Clave.problema('abc12'), contains('al menos 6'));
       expect(Clave.problema('      '), contains('sólo espacios'));
       expect(Clave.problema('clave-rosa'), isNull);
+    });
+  });
+
+  group('la copia de las contraseñas (llavero)', () {
+    final huella = Clave.huella('clave-del-jefe');
+    final llave = Llavero.llaveDe('clave-del-jefe', huella)!;
+
+    test('la llave sale de la contraseña y de la sal de su huella', () {
+      expect(llave, hasLength(32));
+      expect(Llavero.llaveDe('clave-del-jefe', huella), llave);
+      // Otra contraseña u otra sal: otra llave.
+      expect(Llavero.llaveDe('otra-clave', huella), isNot(llave));
+      expect(
+        Llavero.llaveDe('clave-del-jefe', Clave.huella('clave-del-jefe')),
+        isNot(llave),
+      );
+      // No es la huella: con la huella guardada no se arma la llave.
+      final partes = Clave.partes(huella)!;
+      expect(llave, isNot(partes.derivada));
+      expect(Llavero.llaveDe('clave-del-jefe', 'no-es-huella'), isNull);
+    });
+
+    test('cifra y descifra; cada vez sale distinto', () {
+      final una = Llavero.cifrar(llave, 'clave-rosa');
+      final otra = Llavero.cifrar(llave, 'clave-rosa');
+      expect(una, startsWith('v1\$'));
+      expect(una, isNot(contains('clave-rosa')));
+      expect(una, isNot(otra));
+      expect(Llavero.descifrar(llave, una), 'clave-rosa');
+      expect(Llavero.descifrar(llave, otra), 'clave-rosa');
+      // Con tildes y eñes también.
+      expect(
+        Llavero.descifrar(llave, Llavero.cifrar(llave, 'Ñandú-2026')),
+        'Ñandú-2026',
+      );
+    });
+
+    test('con otra llave, o si la tocaron, no se lee', () {
+      final guardada = Llavero.cifrar(llave, 'clave-rosa');
+      final ajena = Llavero.llaveDe('otra-clave', huella)!;
+      expect(Llavero.descifrar(ajena, guardada), isNull);
+
+      final bytes = base64.decode(guardada.substring(3));
+      for (final i in [0, 16, bytes.length - 1]) {
+        final tocada = [...bytes];
+        tocada[i] ^= 1;
+        expect(
+          Llavero.descifrar(llave, 'v1\$${base64.encode(tocada)}'),
+          isNull,
+          reason: 'byte $i',
+        );
+      }
+      for (final rota in ['', 'v1\$', 'v1\$no-es-base64', 'v2\$AAAA']) {
+        expect(Llavero.descifrar(llave, rota), isNull, reason: rota);
+      }
     });
   });
 
@@ -240,11 +297,19 @@ void main() {
         creadoEn: DateTime(2026, 12, 3, 9, 15),
         ventana: VentanaCajero.semana,
         activo: false,
-        cambiarClave: true,
         creadoPor: 'usuario',
+        claveGuardada: 'v1\$AAAA',
+        guardadaPor: 'u0',
       );
       final leida = Usuario.desdeMapa(rosa.aMapa());
       expect(leida.aMapa(), rosa.aMapa());
+      expect(leida.claveGuardada, 'v1\$AAAA');
+      expect(leida.guardadaPor, 'u0');
+      // Una base de la v13 todavía tiene `cambiar_clave`: no molesta.
+      expect(
+        Usuario.desdeMapa({...rosa.aMapa(), 'cambiar_clave': 1}).aMapa(),
+        rosa.aMapa(),
+      );
       expect(leida.inicial, 'R');
       expect(leida.permisos.esCajero, isTrue);
       expect(leida.permisos.ventana, VentanaCajero.semana);
@@ -422,6 +487,7 @@ void main() {
       Future<Usuario> crearRosa({
         Rol rol = Rol.cajero,
         VentanaCajero ventana = VentanaCajero.hoy,
+        LlaveAdministrador? llave,
       }) => repo.crearUsuario(
         nombre: '  Rosa Quispe ',
         usuario: ' Rosa ',
@@ -429,7 +495,35 @@ void main() {
         rol: rol,
         ventana: ventana,
         creadoPor: 'usuario',
+        llave: llave,
       );
+
+      /// La llave de la cuenta de fábrica, que entra con usuario123.
+      Future<LlaveAdministrador> llaveDeFabrica() async {
+        final fabrica = (await repo.leerUsuarios()).single;
+        return (
+          id: fabrica.id,
+          llave: Llavero.llaveDe('usuario123', fabrica.clave)!,
+        );
+      }
+
+      test('el logo del negocio se guarda y se lee igual', () async {
+        final logo = Uint8List.fromList([137, 80, 78, 71, 1, 2, 3, 250]);
+        final negocio = await repo.leerNegocio();
+        expect(negocio.logo, isNull);
+        await repo.guardarNegocio(
+          negocio.copiarCon(razonSocial: 'LIBERTAD SA', logo: logo),
+        );
+        final leido = await repo.leerNegocio();
+        expect(leido.razonSocial, 'LIBERTAD SA');
+        expect(leido.logo, logo);
+
+        // Cambiar otro dato no lo borra; «Quitar» sí.
+        await repo.guardarNegocio(leido.copiarCon(direccion: 'Jr. Lima 123'));
+        expect((await repo.leerNegocio()).logo, logo);
+        await repo.guardarNegocio(leido.copiarCon(quitarLogo: true));
+        expect((await repo.leerNegocio()).logo, isNull);
+      });
 
       test('trae la cuenta de fábrica, que entra con usuario123', () async {
         final todos = await repo.leerUsuarios();
@@ -450,65 +544,65 @@ void main() {
         expect(await repo.verificarUsuario('nadie', 'usuario123'), isNull);
       });
 
-      test(
-        'crea un usuario con su huella; la primera vez elige su contraseña',
-        () async {
-          final rosa = await crearRosa(ventana: VentanaCajero.semana);
-          expect(rosa.usuario, 'rosa');
-          expect(rosa.nombre, 'Rosa Quispe');
-          expect(rosa.rol, Rol.cajero);
-          expect(rosa.ventana, VentanaCajero.semana);
-          expect(rosa.activo, isTrue);
-          expect(rosa.cambiarClave, isTrue);
-          expect(rosa.creadoPor, 'usuario');
-          expect(rosa.clave, isNot(contains('clave-rosa')));
+      test('crea un usuario con su huella; la contraseña que le pusieron es '
+          'la suya', () async {
+        final rosa = await crearRosa(ventana: VentanaCajero.semana);
+        expect(rosa.usuario, 'rosa');
+        expect(rosa.nombre, 'Rosa Quispe');
+        expect(rosa.rol, Rol.cajero);
+        expect(rosa.ventana, VentanaCajero.semana);
+        expect(rosa.activo, isTrue);
+        expect(rosa.creadoPor, 'usuario');
+        expect(rosa.clave, isNot(contains('clave-rosa')));
+        // Sin la llave de un administrador no queda copia para verla.
+        expect(rosa.claveGuardada, isNull);
+        expect(rosa.guardadaPor, isNull);
 
-          final guardada = (await repo.leerUsuarios()).last;
-          expect(guardada.aMapa(), rosa.aMapa());
-          expect(
-            (await repo.verificarUsuario('rosa', 'clave-rosa'))?.id,
-            rosa.id,
-          );
+        final guardada = (await repo.leerUsuarios()).last;
+        expect(guardada.aMapa(), rosa.aMapa());
+        expect(
+          (await repo.verificarUsuario('rosa', 'clave-rosa'))?.id,
+          rosa.id,
+        );
 
-          await expectLater(
-            repo.crearUsuario(
-              nombre: 'Otra Rosa',
-              usuario: 'ROSA',
-              clave: 'otra-clave',
-              rol: Rol.cajero,
-            ),
-            falla('Ya hay alguien con el usuario «rosa»'),
-          );
-          await expectLater(
-            repo.crearUsuario(
-              nombre: 'Pedro',
-              usuario: 'pe',
-              clave: 'clave-pedro',
-              rol: Rol.almacenero,
-            ),
-            falla('al menos 3'),
-          );
-          await expectLater(
-            repo.crearUsuario(
-              nombre: 'Pedro',
-              usuario: 'pedro',
-              clave: 'corta',
-              rol: Rol.almacenero,
-            ),
-            falla('al menos 6'),
-          );
-          await expectLater(
-            repo.crearUsuario(
-              nombre: ' ',
-              usuario: 'pedro',
-              clave: 'clave-pedro',
-              rol: Rol.almacenero,
-            ),
-            falla('Escribe el nombre'),
-          );
-          expect(await repo.leerUsuarios(), hasLength(2));
-        },
-      );
+        await expectLater(
+          repo.crearUsuario(
+            nombre: 'Otra Rosa',
+            usuario: 'ROSA',
+            clave: 'otra-clave',
+            rol: Rol.cajero,
+          ),
+          falla('Ya hay alguien con el usuario «rosa»'),
+        );
+        await expectLater(
+          repo.crearUsuario(
+            nombre: 'Pedro',
+            usuario: 'pe',
+            clave: 'clave-pedro',
+            rol: Rol.almacenero,
+          ),
+          falla('al menos 3'),
+        );
+        await expectLater(
+          repo.crearUsuario(
+            nombre: 'Pedro',
+            usuario: 'pedro',
+            clave: 'corta',
+            rol: Rol.almacenero,
+          ),
+          falla('al menos 6'),
+        );
+        await expectLater(
+          repo.crearUsuario(
+            nombre: ' ',
+            usuario: 'pedro',
+            clave: 'clave-pedro',
+            rol: Rol.almacenero,
+          ),
+          falla('Escribe el nombre'),
+        );
+        expect(await repo.leerUsuarios(), hasLength(2));
+      });
 
       test(
         'cambia nombre, rol y ventana; siempre queda un administrador',
@@ -563,63 +657,47 @@ void main() {
         },
       );
 
-      test('cada uno cambia la suya; el administrador la restablece', () async {
-        final rosa = await crearRosa();
+      test('la contraseña la pone el administrador y guarda una copia con su '
+          'llave', () async {
+        final llave = await llaveDeFabrica();
+        final rosa = await crearRosa(llave: llave);
+        expect(rosa.guardadaPor, Usuario.idDeFabrica);
+        expect(rosa.claveGuardada, isNot(contains('clave-rosa')));
+        expect(
+          Llavero.descifrar(llave.llave, rosa.claveGuardada!),
+          'clave-rosa',
+        );
+        // Se guarda y se lee igual.
+        final leida = (await repo.leerUsuarios()).last;
+        expect(leida.claveGuardada, rosa.claveGuardada);
+        expect(leida.guardadaPor, Usuario.idDeFabrica);
 
-        // La primera vez no se pide la actual: la acaba de escribir.
-        var r = await repo.cambiarClave(rosa.id, nueva: 'rosa-propia');
-        expect(r.cambiarClave, isFalse);
+        // La olvidó: le pone otra, y desde ya entra con esa.
+        var r = await repo.restablecerClave(rosa.id, 'rosa-2027', llave: llave);
         expect(await repo.verificarUsuario('rosa', 'clave-rosa'), isNull);
-        expect(
-          (await repo.verificarUsuario('rosa', 'rosa-propia'))?.cambiarClave,
-          isFalse,
-        );
-
-        // Después sí.
-        await expectLater(
-          repo.cambiarClave(rosa.id, nueva: 'otra-mas'),
-          falla('La contraseña actual no es esa'),
-        );
-        await expectLater(
-          repo.cambiarClave(rosa.id, actual: 'no-es-esa', nueva: 'otra-mas'),
-          falla('La contraseña actual no es esa'),
-        );
-        await expectLater(
-          repo.cambiarClave(
-            rosa.id,
-            actual: 'rosa-propia',
-            nueva: 'rosa-propia',
-          ),
-          falla('tiene que ser distinta'),
-        );
-        await expectLater(
-          repo.cambiarClave(rosa.id, actual: 'rosa-propia', nueva: 'corta'),
-          falla('al menos 6'),
-        );
-        r = await repo.cambiarClave(
-          rosa.id,
-          actual: 'rosa-propia',
-          nueva: 'rosa-2027',
-        );
         expect(await repo.verificarUsuario('rosa', 'rosa-2027'), isNotNull);
+        expect(Llavero.descifrar(llave.llave, r.claveGuardada!), 'rosa-2027');
 
-        // La olvidó: el administrador le pone una y al entrar elige otra.
-        r = await repo.restablecerClave(rosa.id, 'temporal-1');
-        expect(r.cambiarClave, isTrue);
-        expect(await repo.verificarUsuario('rosa', 'rosa-2027'), isNull);
-        expect(
-          (await repo.verificarUsuario('rosa', 'temporal-1'))?.cambiarClave,
-          isTrue,
-        );
+        // Sin llave no queda copia: la de antes ya no sirve.
+        r = await repo.restablecerClave(rosa.id, 'rosa-2028');
+        expect(r.claveGuardada, isNull);
+        expect(r.guardadaPor, isNull);
+        expect((await repo.leerUsuarios()).last.claveGuardada, isNull);
+        expect(await repo.verificarUsuario('rosa', 'rosa-2028'), isNotNull);
+
         await expectLater(
           repo.restablecerClave(rosa.id, '12345'),
           falla('al menos 6'),
+        );
+        await expectLater(
+          repo.restablecerClave('no-existe', 'clave-nueva'),
+          falla('Ese usuario no existe'),
         );
       });
     });
   }
 
-  test('una base v12 abre en v13 con la cuenta de fábrica', () async {
+  test('una base v12 abre en la última con la cuenta de fábrica', () async {
     final dir = await Directory.systemTemp.createTemp('mi_caja_v13_');
     final ruta = '${dir.path}/prueba.db';
     Database? db;
@@ -665,7 +743,7 @@ void main() {
       expect(fabrica.usuario, Usuario.usuarioDeFabrica);
       expect(fabrica.rol, Rol.administrador);
       expect(fabrica.clave, Clave.deFabrica);
-      expect(fabrica.cambiarClave, isFalse);
+      expect(fabrica.claveGuardada, isNull);
 
       final repo = RepositorioMovimientos(
         dao: MovimientoDao(database: db),
@@ -678,6 +756,138 @@ void main() {
         (await repo.verificarUsuario('usuario', 'usuario123'))?.rol,
         Rol.administrador,
       );
+    } finally {
+      await db?.close();
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('una base v13 abre en v14 con el logo y la copia de las '
+      'contraseñas, sin perder a nadie', () async {
+    final dir = await Directory.systemTemp.createTemp('mi_caja_v14_');
+    final ruta = '${dir.path}/prueba.db';
+    Database? db;
+    Future<List<Object?>> columnas(Database db, String tabla) async => [
+      for (final f in await db.rawQuery('PRAGMA table_info($tabla)')) f['name'],
+    ];
+    // Como estaban en la v13.
+    const usuariosV13 =
+        '''
+      CREATE TABLE ${Esquema.tablaUsuarios} (
+        id            TEXT    PRIMARY KEY,
+        usuario       TEXT    NOT NULL UNIQUE,
+        nombre        TEXT    NOT NULL,
+        rol           TEXT    NOT NULL,
+        clave         TEXT    NOT NULL,
+        ventana       TEXT    NOT NULL DEFAULT 'hoy',
+        activo        INTEGER NOT NULL DEFAULT 1,
+        cambiar_clave INTEGER NOT NULL DEFAULT 0,
+        creado_en     INTEGER NOT NULL,
+        creado_por    TEXT
+      )
+    ''';
+    final negocioV13 = Esquema.crearNegocio.replaceFirst(
+      RegExp(r',\s*logo\s+BLOB'),
+      '',
+    );
+    Map<String, Object?> filaV13(Usuario u, {bool cambiar = false}) =>
+        {...u.aMapa(), 'cambiar_clave': cambiar ? 1 : 0}
+          ..removeWhere((k, _) => k == 'clave_guardada' || k == 'guardada_por');
+    final rosa = Usuario(
+      id: 'u-rosa',
+      usuario: 'rosa',
+      nombre: 'Rosa Quispe',
+      rol: Rol.cajero,
+      clave: Clave.huella('clave-rosa'),
+      creadoEn: DateTime(2026, 12, 2),
+      creadoPor: 'usuario',
+    );
+    try {
+      db = await databaseFactoryFfi.openDatabase(
+        ruta,
+        options: OpenDatabaseOptions(
+          version: 13,
+          onCreate: (db, _) async {
+            for (final sql in [
+              Esquema.crearMercaderias,
+              Esquema.crearMovimientos,
+              negocioV13,
+              Esquema.crearCategorias,
+              Esquema.crearJornadas,
+              Esquema.crearFondo,
+              Esquema.crearKardex,
+              Esquema.crearCierres,
+              Esquema.crearBoletasDia,
+              usuariosV13,
+            ]) {
+              await db.execute(sql);
+            }
+          },
+        ),
+      );
+      expect(await columnas(db, Esquema.tablaNegocio), isNot(contains('logo')));
+      await db.insert(Esquema.tablaNegocio, {
+        'id': 1,
+        'razon_social': 'LIBERTAD SA',
+      });
+      await db.insert(
+        Esquema.tablaUsuarios,
+        filaV13(Usuario.deFabrica(DateTime(2026, 12))),
+      );
+      // Rosa todavía no había elegido la suya: ahora se queda con esa.
+      await db.insert(Esquema.tablaUsuarios, filaV13(rosa, cambiar: true));
+      await db.close();
+
+      db = await databaseFactoryFfi.openDatabase(
+        ruta,
+        options: BaseDatos.opciones,
+      );
+      expect(await db.getVersion(), Esquema.version);
+      expect(
+        await columnas(db, Esquema.tablaUsuarios),
+        containsAll(['clave_guardada', 'guardada_por']),
+      );
+      expect(await columnas(db, Esquema.tablaNegocio), contains('logo'));
+
+      final repo = RepositorioMovimientos(
+        dao: MovimientoDao(database: db),
+        negocioDao: NegocioDao(database: db),
+        categoriaDao: CategoriaDao(database: db),
+        jornadaDao: JornadaDao(database: db),
+        fondoDao: FondoDao(database: db),
+      );
+      final todos = await repo.leerUsuarios();
+      expect(todos.map((u) => u.usuario), ['usuario', 'rosa']);
+      // Las de antes no tienen copia: se ven cuando les pongan otra.
+      expect(todos.map((u) => u.claveGuardada), everyElement(isNull));
+      expect(await repo.verificarUsuario('rosa', 'clave-rosa'), isNotNull);
+
+      // Y se le puede poner otra, con su copia, en la tabla vieja.
+      final fabrica = todos.first;
+      final llave = (
+        id: fabrica.id,
+        llave: Llavero.llaveDe('usuario123', fabrica.clave)!,
+      );
+      final nueva = await repo.restablecerClave(
+        rosa.id,
+        'rosa-2027',
+        llave: llave,
+      );
+      expect(
+        Llavero.descifrar(
+          llave.llave,
+          (await repo.leerUsuarios()).last.claveGuardada!,
+        ),
+        'rosa-2027',
+      );
+      expect(nueva.guardadaPor, fabrica.id);
+
+      final negocio = await repo.leerNegocio();
+      expect(negocio.razonSocial, 'LIBERTAD SA');
+      expect(negocio.logo, isNull);
+      final logo = Uint8List.fromList([137, 80, 78, 71, 9, 9]);
+      await repo.guardarNegocio(negocio.copiarCon(logo: logo));
+      expect((await repo.leerNegocio()).logo, logo);
     } finally {
       await db?.close();
       await dir.delete(recursive: true);
@@ -803,7 +1013,7 @@ void main() {
         );
         await expectLater(
           estado.restablecerClave(rosa.id, 'otra-clave'),
-          falla('Solo el administrador restablece'),
+          falla('Solo el administrador pone contraseñas'),
         );
         expect(
           () => estado.corregirFondo(const Conteo({10000: 4}), usuario: 'rosa'),
@@ -863,35 +1073,155 @@ void main() {
       expect(estado.usuarios.last.activo, isFalse);
     });
 
-    test('al cambiar su contraseña, la sesión queda con la nueva', () async {
-      estado.iniciarSesion(rosa);
-      final propia = await estado.cambiarMiClave(nueva: 'rosa-propia');
-      expect(estado.sesion?.cambiarClave, isFalse);
-      expect(Clave.coincide('rosa-propia', estado.sesion!.clave), isTrue);
-      expect(propia.id, rosa.id);
-      await expectLater(
-        estado.cambiarMiClave(nueva: 'otra-mas'),
-        falla('La contraseña actual no es esa'),
-      );
+    test(
+      'nadie cambia la suya: el administrador pone la de los demás',
+      () async {
+        await expectLater(
+          estado.restablecerClave(admin.id, 'otra-clave-1'),
+          falla('Tu contraseña no la cambias tú'),
+        );
+        final nueva = await estado.restablecerClave(rosa.id, 'rosa-2027');
+        expect(Clave.coincide('rosa-2027', nueva.clave), isTrue);
+        expect(await estado.verificarUsuario('rosa', 'clave-rosa'), isNull);
+        expect(await estado.verificarUsuario('rosa', 'rosa-2027'), isNotNull);
 
-      estado.cerrarSesion();
-      expect(estado.sesion, isNull);
-      expect(estado.usuario, '');
-      await expectLater(
-        estado.cambiarMiClave(nueva: 'otra-mas'),
-        falla('Primero entra con tu usuario'),
+        // Rosa tampoco: ni la suya ni la de otro.
+        estado.iniciarSesion(nueva, clave: 'rosa-2027');
+        await expectLater(
+          estado.restablecerClave(rosa.id, 'rosa-propia'),
+          falla('Solo el administrador pone contraseñas'),
+        );
+        expect(estado.confirmarIdentidad('rosa-2027'), isFalse);
+        expect(
+          estado.porQueNoSeVe(admin),
+          'Sólo el administrador ve las contraseñas.',
+        );
+      },
+    );
+
+    test(
+      'el administrador ve las que puso, si antes confirma la suya',
+      () async {
+        estado.iniciarSesion(admin, clave: 'usuario123');
+        final lucia = await estado.crearUsuario(
+          nombre: 'Lucía Ramos',
+          usuario: 'lucia',
+          clave: 'lucia-2026',
+          rol: Rol.cajero,
+        );
+        expect(lucia.guardadaPor, admin.id);
+        expect(estado.porQueNoSeVe(lucia), isNull);
+
+        // Sin confirmar, no.
+        expect(estado.identidadConfirmada, isFalse);
+        expect(estado.claveDe(lucia), isNull);
+        expect(estado.confirmarIdentidad('no-es-la-mia'), isFalse);
+        expect(estado.identidadConfirmada, isFalse);
+        expect(estado.confirmarIdentidad('usuario123'), isTrue);
+        expect(estado.identidadConfirmada, isTrue);
+        expect(EstadoCaja.vigenciaConfirmacion, const Duration(minutes: 5));
+        expect(estado.claveDe(lucia), 'lucia-2026');
+
+        // La de Rosa se puso antes de que hubiera llave: no se guardó.
+        expect(estado.porQueNoSeVe(rosa), contains('No se guardó para verla'));
+        expect(estado.claveDe(rosa), isNull);
+        // Le pone otra, y esa sí se ve.
+        final rosaNueva = await estado.restablecerClave(rosa.id, 'rosa-2027');
+        expect(estado.claveDe(rosaNueva), 'rosa-2027');
+
+        // Al salir se olvida la llave y la confirmación.
+        estado.cerrarSesion();
+        expect(estado.identidadConfirmada, isFalse);
+        expect(estado.claveDe(lucia), isNull);
+        estado.iniciarSesion(admin);
+        expect(estado.identidadConfirmada, isFalse);
+        expect(estado.claveDe(lucia), isNull);
+      },
+    );
+
+    test('la llave sigue cuando «Inicio» vuelve a abrir la misma sesión '
+        'sin la clave', () async {
+      // Así entra en la app: la puerta con la clave, «Inicio» sin ella.
+      estado.iniciarSesion(admin, clave: 'usuario123');
+      estado.iniciarSesion(admin);
+      final lucia = await estado.crearUsuario(
+        nombre: 'Lucía Ramos',
+        usuario: 'lucia',
+        clave: 'lucia-2026',
+        rol: Rol.cajero,
       );
+      expect(lucia.claveGuardada, isNotNull);
+
+      // Otra cuenta sí la borra: al volver sin clave, ya no hay llave.
+      estado.iniciarSesion(rosa);
+      estado.iniciarSesion(admin);
+      final pedro = await estado.crearUsuario(
+        nombre: 'Pedro Huamán',
+        usuario: 'pedro',
+        clave: 'clave-pedro',
+        rol: Rol.almacenero,
+      );
+      expect(pedro.claveGuardada, isNull);
+      // Confirmar su contraseña la vuelve a armar.
+      expect(estado.confirmarIdentidad('usuario123'), isTrue);
+      expect(estado.claveDe(lucia), 'lucia-2026');
     });
+
+    test(
+      'sólo quien la puso la ve; si a él le ponen otra, ya no se lee',
+      () async {
+        estado.iniciarSesion(admin, clave: 'usuario123');
+        final jefa = await estado.crearUsuario(
+          nombre: 'Carmen Díaz',
+          usuario: 'carmen',
+          clave: 'clave-carmen',
+          rol: Rol.administrador,
+        );
+        final lucia = await estado.crearUsuario(
+          nombre: 'Lucía Ramos',
+          usuario: 'lucia',
+          clave: 'lucia-2026',
+          rol: Rol.cajero,
+        );
+
+        // Carmen no ve la que puso el de fábrica.
+        estado.iniciarSesion(jefa, clave: 'clave-carmen');
+        expect(estado.confirmarIdentidad('clave-carmen'), isTrue);
+        expect(
+          estado.porQueNoSeVe(lucia),
+          contains('sólo quien la puso puede verla'),
+        );
+        expect(estado.claveDe(lucia), isNull);
+        // Le pone otra: ahora la ve ella y ya no el de fábrica.
+        final deCarmen = await estado.restablecerClave(lucia.id, 'lucia-2027');
+        expect(deCarmen.guardadaPor, jefa.id);
+        expect(estado.claveDe(deCarmen), 'lucia-2027');
+
+        // El de fábrica le pone otra contraseña a Carmen: su llave cambia, y
+        // lo que guardó con la anterior ya no se lee.
+        estado.iniciarSesion(admin, clave: 'usuario123');
+        expect(estado.porQueNoSeVe(deCarmen), contains('Carmen Díaz'));
+        final carmenNueva = await estado.restablecerClave(
+          jefa.id,
+          'carmen-2027',
+        );
+        estado.iniciarSesion(carmenNueva, clave: 'carmen-2027');
+        expect(estado.confirmarIdentidad('carmen-2027'), isTrue);
+        expect(estado.porQueNoSeVe(deCarmen), isNull);
+        expect(estado.claveDe(deCarmen), isNull);
+      },
+    );
   });
 
   group('pantallas por rol', () {
-    /// La app de la demo con el administrador adentro; con caja abierta si
-    /// se pide, para registrar en efectivo.
+    /// La app de la demo con el administrador adentro, que entró con su
+    /// contraseña como en la app; con caja abierta si se pide, para
+    /// registrar en efectivo.
     Future<EstadoCaja> preparar({bool conCaja = false}) async {
       final estado = EstadoCaja(RepositorioDemo());
       await estado.cargar();
       final admin = estado.usuarios.single;
-      estado.iniciarSesion(admin);
+      estado.iniciarSesion(admin, clave: 'usuario123');
       if (conCaja) {
         await estado.contarFondo(
           const Conteo({10000: 5}),
@@ -981,11 +1311,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Usuarios'), findsOneWidget);
+      // La de fábrica no se cambia sola: se crea al administrador del
+      // negocio, que la desactiva.
       expect(
-        find.textContaining('todavía entra con la contraseña de fábrica'),
+        find.textContaining('Entras con la cuenta de fábrica'),
         findsOneWidget,
       );
-      expect(find.text('Cambiarla ahora'), findsOneWidget);
+      expect(find.text('Abrir la cuenta'), findsNothing);
       expect(find.text('Tú'), findsOneWidget);
 
       await tester.tap(find.text('Nuevo usuario'));
@@ -998,8 +1330,15 @@ void main() {
         find.widgetWithText(TextField, 'Usuario para entrar'),
         'Rosa',
       );
+      expect(
+        find.text(
+          'La pones tú y se la das. Nadie cambia la suya: si la '
+          'olvida, le pones otra.',
+        ),
+        findsOneWidget,
+      );
       await tester.enterText(
-        find.widgetWithText(TextField, 'Contraseña para la primera vez'),
+        find.widgetWithText(TextField, 'Contraseña'),
         'clave-rosa',
       );
       await tester.ensureVisible(find.text(Rol.cajero.etiqueta));
@@ -1012,20 +1351,127 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Listo: Rosa Quispe entra con «rosa»'),
+        find.text(
+          'Listo: Rosa Quispe entra con «rosa» y la contraseña que le '
+          'pusiste.',
+        ),
         findsOneWidget,
       );
-      expect(find.text('Falta que elija su contraseña'), findsOneWidget);
+      expect(find.text('Falta que elija su contraseña'), findsNothing);
       final rosa = estado.usuarios.last;
       expect(rosa.usuario, 'rosa');
       expect(rosa.rol, Rol.cajero);
       expect(rosa.ventana, VentanaCajero.semana);
-      expect(rosa.cambiarClave, isTrue);
       expect(rosa.creadoPor, 'usuario');
+      expect(rosa.guardadaPor, Usuario.idDeFabrica);
       await desmontar(tester, estado);
     });
 
-    testWidgets('al entrar por primera vez elige su contraseña, o vuelve', (
+    testWidgets('ve la contraseña que puso, confirmando antes la suya', (
+      tester,
+    ) async {
+      final estado = await preparar();
+      await crear(estado, 'rosa', 'Rosa Quispe', Rol.cajero);
+      await montar(
+        tester,
+        estado,
+        boton('Abrir usuarios', UsuariosVentana.abrir),
+      );
+      await tester.tap(find.text('Abrir usuarios'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rosa Quispe'));
+      await tester.pumpAndSettle();
+      expect(find.text('clave-rosa'), findsNothing);
+
+      await tester.ensureVisible(find.text('Ver contraseña'));
+      await tester.tap(find.text('Ver contraseña'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirma que eres tú'), findsOneWidget);
+
+      final campo = find.widgetWithText(TextField, 'Tu contraseña');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Escribe tu contraseña.'), findsOneWidget);
+      await tester.enterText(campo, 'no-es-la-mia');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Esa no es tu contraseña.'), findsOneWidget);
+      expect(find.text('clave-rosa'), findsNothing);
+
+      await tester.enterText(campo, 'usuario123');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirma que eres tú'), findsNothing);
+      expect(find.text('clave-rosa'), findsOneWidget);
+      expect(find.text('Sólo tú la ves; se oculta al cerrar.'), findsOneWidget);
+
+      await tester.tap(find.text('Ocultar contraseña'));
+      await tester.pumpAndSettle();
+      expect(find.text('clave-rosa'), findsNothing);
+
+      // Le pone otra: la ve sin volver a confirmar, dentro de los 5 minutos.
+      await tester.tap(find.text('Ponerle una contraseña nueva'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Contraseña nueva'),
+        'rosa-2027',
+      );
+      await tester.tap(find.text('Guardar'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Listo: Rosa Quispe entra desde ahora con la contraseña nueva.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Ver contraseña'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirma que eres tú'), findsNothing);
+      expect(find.text('rosa-2027'), findsOneWidget);
+      expect(await estado.verificarUsuario('rosa', 'rosa-2027'), isNotNull);
+
+      // En su propia cuenta no hay nada que ver ni que cambiar.
+      await tester.tap(find.byTooltip('Volver'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tú'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Tu contraseña no la cambias tú'),
+        findsOneWidget,
+      );
+      expect(find.text('Ver contraseña'), findsNothing);
+      expect(find.text('Ponerle una contraseña nueva'), findsNothing);
+      await desmontar(tester, estado);
+    });
+
+    testWidgets('una contraseña puesta antes no se puede ver: dice por qué', (
+      tester,
+    ) async {
+      final estado = await preparar();
+      // Sin llave, como las que se pusieron antes de la v14.
+      final admin = estado.sesion!;
+      estado.iniciarSesion(await crear(estado, 'otra', 'Otra', Rol.cajero));
+      estado.iniciarSesion(admin);
+      await crear(estado, 'rosa', 'Rosa Quispe', Rol.cajero);
+      await montar(
+        tester,
+        estado,
+        boton('Abrir usuarios', UsuariosVentana.abrir),
+      );
+      await tester.tap(find.text('Abrir usuarios'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rosa Quispe'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Ver contraseña'));
+      await tester.tap(find.text('Ver contraseña'));
+      await tester.pumpAndSettle();
+      // No pide confirmar: no hay nada que mostrar.
+      expect(find.text('Confirma que eres tú'), findsNothing);
+      expect(find.textContaining('No se guardó para verla'), findsOneWidget);
+      await desmontar(tester, estado);
+    });
+
+    testWidgets('entra directo con la contraseña que le pusieron', (
       tester,
     ) async {
       final estado = await preparar();
@@ -1034,9 +1480,9 @@ void main() {
       await montar(tester, estado, const Puerta());
       await tester.pump();
 
-      Future<void> entrar() async {
-        await tester.enterText(find.byType(TextField).first, 'rosa');
-        await tester.enterText(find.byType(TextField).last, 'clave-rosa');
+      Future<void> entrar(String usuario, String clave) async {
+        await tester.enterText(find.byType(TextField).first, usuario);
+        await tester.enterText(find.byType(TextField).last, clave);
         await tester.tap(find.text('Entrar a mi caja'));
         await tester.pump();
         await tester.pump();
@@ -1044,43 +1490,45 @@ void main() {
         await avanzar(tester, 10);
       }
 
-      await entrar();
-      expect(find.text('Elige tu contraseña'), findsOneWidget);
-      // Acaba de escribir la que le dieron: no se la vuelve a pedir.
-      expect(find.text('Contraseña actual'), findsNothing);
-
-      // «Salir» vuelve al login, sin nadie adentro.
-      await tester.tap(find.text('Salir'));
-      await avanzar(tester, 10);
-      expect(find.text('Entrar a mi caja'), findsOneWidget);
-      expect(estado.sesion, isNull);
-
-      await entrar();
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Contraseña nueva'),
-        'rosa-propia',
-      );
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Repítela'),
-        'rosa-otra',
-      );
-      await tester.tap(find.text('Guardar y entrar'));
-      await avanzar(tester, 5);
-      expect(find.text('No es igual a la de arriba.'), findsOneWidget);
-
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Repítela'),
-        'rosa-propia',
-      );
-      await tester.tap(find.text('Guardar y entrar'));
-      await avanzar(tester);
+      await entrar('rosa', 'clave-rosa');
+      // Nadie elige la suya al entrar: ya está adentro, como cajera.
       expect(find.text('Elige tu contraseña'), findsNothing);
       expect(estado.sesion?.usuario, 'rosa');
-      expect(estado.sesion?.cambiarClave, isFalse);
-      expect(await estado.verificarUsuario('rosa', 'rosa-propia'), isNotNull);
-      // Ya adentro, como cajera.
       expect(find.text('Historial'), findsWidgets);
       expect(find.text('Libro diario'), findsNothing);
+      await desmontar(tester, estado);
+    });
+
+    testWidgets('el administrador que entra por la puerta guarda la copia '
+        'de las que pone', (tester) async {
+      final estado = await preparar();
+      estado.cerrarSesion();
+      await montar(tester, estado, const Puerta());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, 'usuario');
+      await tester.enterText(find.byType(TextField).last, 'usuario123');
+      await tester.tap(find.text('Entrar a mi caja'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(duracionFestejo + const Duration(milliseconds: 50));
+      await avanzar(tester);
+      expect(estado.sesion?.usuario, 'usuario');
+
+      // Su menú ya no ofrece cambiar la suya.
+      await tester.tap(find.byType(MenuUsuario));
+      await avanzar(tester, 10);
+      expect(find.text('Usuarios'), findsOneWidget);
+      expect(find.text('Cambiar mi contraseña'), findsNothing);
+
+      final lucia = await estado.crearUsuario(
+        nombre: 'Lucía Ramos',
+        usuario: 'lucia',
+        clave: 'lucia-2026',
+        rol: Rol.cajero,
+      );
+      expect(lucia.claveGuardada, isNotNull);
+      expect(estado.confirmarIdentidad('usuario123'), isTrue);
+      expect(estado.claveDe(lucia), 'lucia-2026');
       await desmontar(tester, estado);
     });
 
@@ -1116,7 +1564,7 @@ void main() {
 
         await tester.tap(find.byType(MenuUsuario));
         await avanzar(tester, 10);
-        expect(find.text('Cambiar mi contraseña'), findsOneWidget);
+        expect(find.text('Cambiar mi contraseña'), findsNothing);
         expect(find.text('Cerrar sesión'), findsOneWidget);
         expect(find.text(Rol.cajero.etiqueta), findsWidgets);
         expect(find.text('Usuarios'), findsNothing);
@@ -1176,7 +1624,7 @@ void main() {
 
       await tester.tap(find.byType(MenuUsuario));
       await avanzar(tester, 10);
-      expect(find.text('Cambiar mi contraseña'), findsOneWidget);
+      expect(find.text('Cambiar mi contraseña'), findsNothing);
       expect(find.text(Rol.almacenero.etiqueta), findsWidgets);
       expect(find.text('Usuarios'), findsNothing);
       await desmontar(tester, estado);

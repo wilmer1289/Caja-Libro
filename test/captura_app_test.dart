@@ -32,10 +32,11 @@ import 'package:mi_caja/dominio/usuario.dart';
 import 'package:mi_caja/estado/estado_caja.dart';
 import 'package:mi_caja/ui/inicio.dart';
 import 'package:mi_caja/ui/inventario/inventario_ventana.dart';
-import 'package:mi_caja/ui/puerta.dart';
 import 'package:mi_caja/ui/shell/encabezado.dart';
 import 'package:mi_caja/ui/widgets/selector_producto.dart';
 import 'package:mi_caja/ui/login/login_pagina.dart';
+import 'package:mi_caja/ui/negocio/logo_negocio.dart';
+import 'package:mi_caja/ui/negocio/negocio_pagina.dart';
 import 'package:provider/provider.dart';
 
 /// Fotos de la app entera —no de piezas sueltas— para mirar cómo quedó cada
@@ -678,6 +679,44 @@ void _repintar(RenderObject objeto) {
 
 /// Los personajes animan en bucle: `pumpAndSettle` no terminaría nunca, así
 /// que se avanza el reloj a mano hasta que todo entró.
+/// Un logo de muestra para la bodega: una tiendita con su toldo naranja
+/// sobre un círculo verde. Lo dibuja la prueba y pasa por lo mismo que uno
+/// subido: queda en PNG de hasta 360 px.
+Future<Uint8List> _logoDeMuestra() async {
+  const lado = 400;
+  Paint pintura(int color) => Paint()..color = Color(color);
+  final grabadora = ui.PictureRecorder();
+  final lienzo = Canvas(grabadora);
+  lienzo.drawCircle(const Offset(200, 200), 192, pintura(0xFF1F6F5C));
+  // El toldo, con sus ondas.
+  lienzo.drawRRect(
+    RRect.fromLTRBR(92, 112, 308, 158, const Radius.circular(12)),
+    pintura(0xFFF47A26),
+  );
+  for (var i = 0; i < 4; i++) {
+    lienzo.drawCircle(Offset(119 + i * 54.0, 158), 27, pintura(0xFFF47A26));
+  }
+  // La tienda: sus dos ventanas y la puerta.
+  lienzo.drawRect(const Rect.fromLTRB(110, 196, 290, 296), pintura(0xFFFFFFFF));
+  lienzo.drawRect(const Rect.fromLTRB(126, 212, 168, 248), pintura(0xFFFFE2CC));
+  lienzo.drawRect(const Rect.fromLTRB(232, 212, 274, 248), pintura(0xFFFFE2CC));
+  lienzo.drawRect(const Rect.fromLTRB(180, 226, 220, 296), pintura(0xFF1F6F5C));
+  final imagen = await grabadora.endRecording().toImage(lado, lado);
+  final datos = await imagen.toByteData(format: ui.ImageByteFormat.png);
+  imagen.dispose();
+  return LogoNegocio.preparar(datos!.buffer.asUint8List());
+}
+
+/// Las imágenes se decodifican en tiempo real, fuera del reloj de la
+/// prueba: se deja el logo listo antes de mostrarlo, para que salga en la
+/// foto.
+Future<void> _precargar(WidgetTester tester, Uint8List logo) async {
+  await tester.runAsync(
+    () => precacheImage(MemoryImage(logo), tester.element(find.byType(Inicio))),
+  );
+  await tester.pump();
+}
+
 Future<void> _esperar(WidgetTester tester, {int pasos = 50}) async {
   for (var i = 0; i < pasos; i++) {
     await tester.pump(const Duration(milliseconds: 50));
@@ -709,7 +748,7 @@ void main() {
           autenticador: AutenticadorUsuarios(
             RepositorioDemo().verificarUsuario,
           ),
-          onEntrar: (_) {},
+          onEntrar: (_, _) {},
         ),
       ),
     );
@@ -725,7 +764,7 @@ void main() {
           autenticador: AutenticadorUsuarios(
             RepositorioDemo().verificarUsuario,
           ),
-          onEntrar: (_) {},
+          onEntrar: (_, _) {},
         ),
       ),
     );
@@ -832,6 +871,35 @@ void main() {
     await _capturar(tester, 'app-negocio');
   });
 
+  // --- Bloque 1: logo, promedio ponderado y nota de venta ---
+
+  testWidgets('datos del negocio: el logo y el promedio ponderado', (
+    tester,
+  ) async {
+    final logo = (await tester.runAsync(_logoDeMuestra))!;
+    _tamano(tester, escritorio);
+    await tester.pumpWidget(
+      _app(inicio, negocio: _negocio.copiarCon(logo: logo)),
+    );
+    await _esperar(tester, pasos: 10);
+    await _precargar(tester, logo);
+    await tester.tap(find.text('usuario'));
+    await _esperar(tester, pasos: 10);
+    await tester.tap(find.text('Datos del negocio'));
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'negocio-logo');
+
+    await tester.drag(
+      find.descendant(
+        of: find.byType(NegocioPagina),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      const Offset(0, -2000),
+    );
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'negocio-valuacion');
+  });
+
   testWidgets('resumen en el celular', (tester) async {
     _tamano(tester, const Size(390, 1500));
     await tester.pumpWidget(_app(inicio));
@@ -935,7 +1003,10 @@ void main() {
 
   // --- Comprobantes, pasos, historial, arqueo y filtros ---
 
-  Movimiento conPapeles() {
+  /// Una venta con recibo y boleta. `nueva`: con su comprobante B001 de
+  /// ahora, que se imprime como nota de venta; si no, una de antes del
+  /// inventario, de control interno.
+  Movimiento conPapeles({bool nueva = false}) {
     final hoy = DateTime.now();
     final fecha = DateTime(hoy.year, hoy.month, hoy.day, 11);
     return Movimiento(
@@ -954,6 +1025,9 @@ void main() {
       documentoContraparte: '10203040',
       numeroRecibo: 12,
       numeroBoleta: 37,
+      docTipo: nueva ? '03' : null,
+      docSerie: nueva ? 'B001' : null,
+      docNumero: nueva ? '37' : null,
       tesorero: 'Ana Ruiz',
       detalleEfectivo: DetalleEfectivo(
         entregado: const Conteo({5000: 2, 1000: 1}),
@@ -1019,7 +1093,7 @@ void main() {
     await _esperar(tester);
     await _capturar(tester, 'app-historial-menu');
 
-    await tester.tap(find.byTooltip('Recibo, boleta y voucher').first);
+    await tester.tap(find.byTooltip('Recibo, nota de venta y voucher').first);
     await _esperar(tester, pasos: 20);
     await _capturar(tester, 'app-papeles');
 
@@ -1032,6 +1106,29 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Ver').last);
     await _esperar(tester, pasos: 20);
     await _capturar(tester, 'app-boleta');
+  });
+
+  testWidgets('la nota de venta con el logo del negocio', (tester) async {
+    final logo = (await tester.runAsync(_logoDeMuestra))!;
+    _tamano(tester, escritorio);
+    await tester.pumpWidget(
+      _app(
+        inicio,
+        negocio: _negocio.copiarCon(logo: logo),
+        datos: [..._datos(), conPapeles(nueva: true)],
+      ),
+    );
+    await _esperar(tester, pasos: 10);
+    await _precargar(tester, logo);
+    await tester.tap(find.text('Historial'));
+    await _esperar(tester);
+    await tester.tap(find.byTooltip('Recibo, nota de venta y voucher').first);
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'nota-venta-papeles');
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Ver').last);
+    await _esperar(tester, pasos: 20);
+    await _capturar(tester, 'nota-venta-logo');
   });
 
   /// El paso "Voucher": vacío, con lo que falta, y leído.
@@ -1110,7 +1207,7 @@ void main() {
     await _capturar(tester, 'app-historial-voucher');
 
     // El primero es el pago a proveedor de S/ 8,000 con tarjeta.
-    await tester.tap(find.byTooltip('Recibo, boleta y voucher').first);
+    await tester.tap(find.byTooltip('Recibo, nota de venta y voucher').first);
     await _esperar(tester, pasos: 20);
     expect(find.text('Voucher del banco · sin adjuntar'), findsOneWidget);
     await _capturar(tester, 'app-historial-papel-voucher');
@@ -1409,7 +1506,7 @@ void main() {
     await _esperar(tester, pasos: 20);
     await tester.tap(find.text('Historial'));
     await _esperar(tester);
-    await tester.tap(find.byTooltip('Recibo, boleta y voucher').first);
+    await tester.tap(find.byTooltip('Recibo, nota de venta y voucher').first);
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(OutlinedButton, 'Ver').last);
     await _esperar(tester, pasos: 20);
@@ -1557,7 +1654,7 @@ void main() {
     await tester.tap(find.text('Cobrar S/ 3.00'));
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Efectivo'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Sin comprobante'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Sin nota'));
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'venta-sin-comprobante');
   });
@@ -1572,7 +1669,7 @@ void main() {
     await tester.tap(find.text('Cobrar S/ 103.60'));
     await _esperar(tester, pasos: 20);
     await tester.tap(find.widgetWithText(ChoiceChip, 'Yape / Plin'));
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Factura'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Nota con RUC'));
     await _esperar(tester, pasos: 10);
     await _capturar(tester, 'venta-factura');
     await tester.tap(find.text('Continuar'));
@@ -1751,7 +1848,7 @@ void main() {
     await _esperar(tester);
     await _capturar(tester, 'historial-fiado');
 
-    final papeles = find.byTooltip('Recibo, boleta y voucher');
+    final papeles = find.byTooltip('Recibo, nota de venta y voucher');
     await tester.tap(papeles.at(1));
     await _esperar(tester, pasos: 20);
     await _capturar(tester, 'papeles-sin-comprobante');
@@ -1825,9 +1922,9 @@ void main() {
   // --- Usuarios y roles ---
 
   /// La bodega con tres personas: el administrador de fábrica, Rosa (cajera
-  /// de la semana, que ya eligió su contraseña) y Pedro (almacenero, que
-  /// todavía no). Lo de hoy en efectivo lo registró Rosa, menos la compra:
-  /// las compras las hace el administrador.
+  /// de la semana) y Pedro (almacenero). Sus contraseñas las puso el
+  /// administrador, que puede verlas. Lo de hoy en efectivo lo registró
+  /// Rosa, menos la compra: las compras las hace el administrador.
   Future<
     ({_RepositorioEnMemoria repo, Usuario admin, Usuario rosa, Usuario pedro})
   >
@@ -1844,16 +1941,19 @@ void main() {
       fondo: _fondo(),
     );
     final admin = (await repo.leerUsuarios()).single;
-    final rosa = await repo.cambiarClave(
-      (await repo.crearUsuario(
-        nombre: 'Rosa Quispe',
-        usuario: 'rosa',
-        clave: 'clave-rosa',
-        rol: Rol.cajero,
-        ventana: VentanaCajero.semana,
-        creadoPor: admin.usuario,
-      )).id,
-      nueva: 'rosa-propia',
+    // La cuenta de fábrica entra con usuario123: con eso arma su llave.
+    final llave = (
+      id: admin.id,
+      llave: Llavero.llaveDe('usuario123', admin.clave)!,
+    );
+    final rosa = await repo.crearUsuario(
+      nombre: 'Rosa Quispe',
+      usuario: 'rosa',
+      clave: 'clave-rosa',
+      rol: Rol.cajero,
+      ventana: VentanaCajero.semana,
+      creadoPor: admin.usuario,
+      llave: llave,
     );
     final pedro = await repo.crearUsuario(
       nombre: 'Pedro Huamán',
@@ -1861,6 +1961,7 @@ void main() {
       clave: 'clave-pedro',
       rol: Rol.almacenero,
       creadoPor: admin.usuario,
+      llave: llave,
     );
     await repo.importarProductos(
       _bodega,
@@ -1907,7 +2008,7 @@ void main() {
       'lucia',
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'Contraseña para la primera vez'),
+      find.widgetWithText(TextField, 'Contraseña'),
       'lucia-2026',
     );
     await tester.tap(find.text(Rol.cajero.etiqueta).last);
@@ -1920,19 +2021,30 @@ void main() {
     await _capturar(tester, 'usuarios-nuevo-ventana');
   });
 
-  testWidgets('usuarios: la primera vez elige su contraseña', (tester) async {
+  testWidgets('usuarios: ver la contraseña que puso', (tester) async {
     final equipo = await conEquipo();
-    _tamano(tester, const Size(1280, 720));
-    await tester.pumpWidget(_app(const Puerta(), repo: equipo.repo));
+    await montarCon(tester, equipo.repo, equipo.admin);
+    await tester.tap(find.byType(MenuUsuario));
     await _esperar(tester, pasos: 10);
-    await tester.enterText(find.byType(TextField).first, 'pedro');
-    await tester.enterText(find.byType(TextField).last, 'clave-pedro');
-    await tester.tap(find.text('Entrar a mi caja'));
-    await tester.pump();
-    await tester.pump();
-    await tester.pump(duracionFestejo + const Duration(milliseconds: 50));
+    await tester.tap(find.text('Usuarios').last);
     await _esperar(tester, pasos: 20);
-    await _capturar(tester, 'usuarios-primera-vez');
+    await tester.tap(find.text('Rosa Quispe'));
+    await _esperar(tester, pasos: 20);
+    await tester.ensureVisible(find.text('Ver contraseña'));
+    await tester.tap(find.text('Ver contraseña'));
+    await _esperar(tester, pasos: 20);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Tu contraseña'),
+      'usuario123',
+    );
+    await _esperar(tester, pasos: 5);
+    await _capturar(tester, 'usuarios-confirmar');
+
+    await tester.tap(find.text('Confirmar'));
+    await _esperar(tester, pasos: 20);
+    await tester.ensureVisible(find.text('clave-rosa'));
+    await _esperar(tester, pasos: 10);
+    await _capturar(tester, 'usuarios-clave-vista');
   });
 
   testWidgets('cajero: su caja y su menú', (tester) async {
